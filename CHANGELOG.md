@@ -1,3 +1,5 @@
+// Focus Mode redesign: configurable per-assignment focusSettings (presets, right-click/drag/shortcut modes, brief-absence forgiveness, free strikes, point deduction, Aura penalty, optional lock), teacher excuse/restore on the dashboard, adjustFocusAura callable, and tightened focusViolations rules. Legacy assignments keep their old behavior.
+
 // Blank assignments: added opt-in "Add Passage + Questions" split view. Blocks sharing a `splitGroup` render with the passage/image on the left and questions on the right, scrolling independently (stacked on narrow screens). Canvas syntax: `:::split` ... `:::end`. Existing assignments are unchanged.
 
 // classroompicker.html change: sort video questions by timestamp and derive score/submission display from saved state instead of showing N/A before submit.

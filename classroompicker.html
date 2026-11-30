@@ -21,6 +21,7 @@
     <script src="./shared/blank-renderer.js"></script>
     <script src="./shared/similarity.js"></script>
     <script src="./shared/question-weights.js"></script>
+    <script src="./shared/focus-policy.js"></script>
     <style>
         .hidden {
             display: none;
@@ -873,10 +874,10 @@
         class="hidden fixed inset-0 bg-red-900 bg-opacity-95 flex flex-col items-center justify-center z-[100]">
         <div class="text-center p-8">
             <div class="text-8xl mb-6">⚠️</div>
-            <h2 class="text-4xl font-bold text-white mb-4">Focus Violation Detected</h2>
+            <h2 class="text-4xl font-bold text-white mb-4">Focus Mode</h2>
             <p id="lockoutMessage" class="text-xl text-red-200 mb-6">You left the assignment window. This has been
                 logged.</p>
-            <p id="violationCountDisplay" class="text-lg text-yellow-400 mb-8">Violations: <span
+            <p id="violationCountDisplay" class="text-lg text-yellow-400 mb-8">Counted violations: <span
                     id="violationNum">0</span></p>
             <button id="returnToAssignmentBtn" onclick="dismissLockoutOverlay()"
                 class="bg-white text-red-900 font-bold py-3 px-8 rounded-lg text-xl hover:bg-gray-200">Return to
@@ -887,9 +888,9 @@
     <!-- Focus Mode Indicator (shown when Focus Mode is active) -->
     <div id="focusModeIndicator"
         class="hidden fixed top-4 left-4 z-40 flex items-center gap-2 bg-red-900/80 text-white px-3 py-2 rounded-lg border border-red-700"
-        title="Focus Mode is active. Tab switching and external tools are monitored.">
+        title="Focus Mode is active. Leaving this window is recorded.">
         <span class="text-xl">🔒</span>
-        <span class="text-sm font-semibold">Focus Mode Active</span>
+        <span class="text-sm font-semibold">Focus Mode Active<span id="focusIndicatorCount"></span></span>
     </div>
 
     <div id="toast-wrapper-top-left" class="toast-wrapper top-left space-y-3"></div>
@@ -961,11 +962,14 @@
             { id: 'elite', name: 'Elite', threshold: 300, emoji: '👑', color: 'purple', discounts: [{ itemName: 'Fill Water Bottle', newCost: 0 }, { itemName: 'Restroom Break', newCost: 0 }, { itemName: 'Eat During Class', newCost: 0 }] }
         ];
 
-        // Focus Mode state
+        // Focus Mode state (rules live in shared/focus-policy.js)
         let focusModeActive = false;
-        let violationCount = 0;
         let focusModeInitialized = false;
-        let focusModeAction = 'log'; // 'log' or 'lockout'
+        let focusSettings = null;
+        let focusViolationDocs = [];
+        let focusLeave = null;
+        let focusPollTimer = null;
+        const focusLastEventAt = {};
 
         function normalizeTeacherEmail(email) {
             if (!email) return 'klynch@mtps.us';
@@ -1959,94 +1963,201 @@
 
         function initializeFocusMode() {
             if (focusModeInitialized) return;
+            focusSettings = FocusPolicy.fromAssignment(assignmentData);
+            if (!focusSettings) return;
             focusModeInitialized = true;
-
             focusModeActive = true;
-            focusModeAction = assignmentData.focusModeAction || 'log';
 
-            // Show Focus Mode indicator
-            document.getElementById('focusModeIndicator').classList.remove('hidden');
+            const indicator = document.getElementById('focusModeIndicator');
+            indicator.title = "Focus Mode is on:\n" + FocusPolicy.describe(focusSettings).join("\n");
+            indicator.classList.remove('hidden');
 
-            // Load existing violation count from Firestore
-            loadViolationCount();
+            loadFocusViolations();
 
-            // 1. DISABLE RIGHT CLICK (Context Menu)
-            document.addEventListener('contextmenu', handleContextMenu);
-
-            // 2. DISABLE DRAG AND DROP (Prevents dragging images to sidebar/Google Lens)
-            document.addEventListener('dragstart', handleDragStart);
-
-            // 3. WINDOW BLUR (User left the window / Clicked sidebar / Tab switch)
+            if (focusSettings.rightClick !== 'allow') document.addEventListener('contextmenu', handleContextMenu);
+            if (focusSettings.dragDrop !== 'allow') document.addEventListener('dragstart', handleDragStart);
             window.addEventListener('blur', handleWindowBlur);
-
-            // 4. WINDOW FOCUS (User returned)
             window.addEventListener('focus', handleWindowFocus);
-
-            // 5. KEYBOARD SHORTCUT BLOCKER
             document.addEventListener('keydown', handleKeyDown);
-
-            // 6. Visibility change (for tab switches)
             document.addEventListener('visibilitychange', handleVisibilityChange);
-
-            console.log("Focus Mode initialized. Monitoring active.");
+            // Focus inside an embedded iframe (video, simulation) hides blur from this window,
+            // so also poll document.hasFocus(), which is true while focus is anywhere in the page.
+            focusPollTimer = setInterval(pollFocusState, 1000);
         }
 
-        async function loadViolationCount() {
+        async function loadFocusViolations() {
             try {
                 const snapshot = await db.collection("focusViolations")
                     .where("studentEmail", "==", userProfile.email)
                     .where("assignmentId", "==", assignmentData.id)
                     .get();
-                violationCount = snapshot.size;
+                const loaded = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                const known = new Set(loaded.map(d => `${d.violationType}|${d.clientTime}`));
+                focusViolationDocs = loaded.concat(focusViolationDocs.filter(d => !known.has(`${d.violationType}|${d.clientTime}`)));
             } catch (error) {
-                console.error("Error loading violation count:", error);
-                violationCount = 0;
+                console.error("Error loading violations:", error);
             }
+            updateFocusIndicator(focusEvaluate());
+        }
+
+        function focusEvaluate() {
+            return FocusPolicy.evaluate(focusSettings, focusViolationDocs);
+        }
+
+        function updateFocusIndicator(result) {
+            const badge = document.getElementById('focusIndicatorCount');
+            if (badge) badge.textContent = result.strikes > 0 ? ` · ${result.strikes} flagged` : '';
+        }
+
+        // Writes the raw fact; whether it is a strike is decided by FocusPolicy.evaluate.
+        function recordFocusEvent(type, description, extra) {
+            const doc = Object.assign({
+                studentEmail: userProfile.email,
+                studentName: userProfile.name,
+                assignmentId: assignmentData.id,
+                violationType: type,
+                description: description,
+                slideIndex: currentSlideIndex,
+                clientTime: Date.now()
+            }, extra || {});
+            focusViolationDocs.push(doc);
+            doc._write = db.collection("focusViolations")
+                .add(Object.assign({}, doc, { timestamp: firebase.firestore.FieldValue.serverTimestamp() }))
+                .then(ref => { doc.id = ref.id; return ref; })
+                .catch(error => { console.error("Error logging violation:", error); return null; });
+            return doc;
+        }
+
+        // Submissions must wait for pending violation writes so server-side Aura penalties see them.
+        async function flushFocusLogs() {
+            await Promise.all(focusViolationDocs.map(d => d._write).filter(Boolean));
+        }
+
+        function focusConsequenceText(result) {
+            const s = focusSettings;
+            const parts = [];
+            if (result.penaltyStrikes > 0) {
+                if (result.pointsOff > 0) parts.push(`−${result.pointsOff} points so far`);
+                if (result.auraForfeit) parts.push('this assignment\'s Aura is forfeited');
+                else if (result.auraLoss > 0) parts.push(`−${result.auraLoss} Aura so far`);
+            } else if (s.freeStrikes > 0 && (s.pointsPerStrike > 0 || s.auraMode !== 'none')) {
+                const left = Math.max(0, s.freeStrikes - result.strikes);
+                parts.push(`${left} free violation${left === 1 ? '' : 's'} left before a penalty`);
+            }
+            if (s.lockAfterStrikes > 0) {
+                const left = Math.max(0, s.lockAfterStrikes - result.strikes);
+                parts.push(`${left} more and the assignment is submitted automatically`);
+            }
+            return parts.length ? ` (${parts.join('; ')})` : '';
+        }
+
+        // Shows the warning for a freshly recorded event and locks if the lock threshold is reached.
+        function applyFocusOutcome(doc, { warn }) {
+            if (!focusModeActive || isSubmitted) return;
+            const result = focusEvaluate();
+            updateFocusIndicator(result);
+            const entry = result.entries.find(e => e.violation === doc);
+            const counted = !!entry && entry.status === 'counted';
+
+            if (counted && result.shouldLock) {
+                handleFocusViolationSubmit(result);
+                return;
+            }
+            if (!warn || focusSettings.warn === 'none' || !entry) return;
+            if (counted) {
+                const message = `That counted as a Focus Mode violation${focusConsequenceText(result)}. Please stay on this assignment.`;
+                if (focusSettings.warn === 'overlay') showLockoutOverlay(message, result);
+                else showToast(message, { color: 'orange', duration: 6000, position: 'bottom-center' });
+            } else if (entry.status === 'forgiven') {
+                showToast("You left the assignment window briefly. That's okay this time, but please stay on this page.", { color: 'blue', duration: 4000, position: 'bottom-center' });
+            }
+        }
+
+        function beginFocusLeave() {
+            if (!focusModeActive || isSubmitted || focusLeave) return;
+            const s = focusSettings;
+            // Past this point the absence is a strike no matter how it ends, so record it
+            // (and lock if needed) even if the student never comes back.
+            const escalateMs = (Math.max(s.briefLeaveSeconds, s.ignoreUnderSeconds) + 0.5) * 1000;
+            focusLeave = { startedAt: Date.now(), doc: null, timer: setTimeout(escalateFocusLeave, escalateMs) };
+            document.title = "⚠️ RETURN TO ASSIGNMENT";
+        }
+
+        function escalateFocusLeave() {
+            const leave = focusLeave;
+            if (!leave || leave.doc || !focusModeActive || isSubmitted) return;
+            const durationSec = Math.round((Date.now() - leave.startedAt) / 100) / 10;
+            leave.doc = recordFocusEvent('window_leave', 'Left the assignment window', { durationSec });
+            applyFocusOutcome(leave.doc, { warn: false });
+        }
+
+        function endFocusLeave() {
+            const leave = focusLeave;
+            if (!leave) return;
+            clearTimeout(leave.timer);
+            focusLeave = null;
+            if (!isSubmitted) document.title = assignmentData.name + " - IterātED";
+            if (!focusModeActive || isSubmitted) return;
+
+            const durationSec = Math.round((Date.now() - leave.startedAt) / 100) / 10;
+            if (leave.doc) {
+                leave.doc.durationSec = durationSec;
+                leave.doc._write.then(ref => ref && ref.update({
+                    durationSec,
+                    returnedAt: firebase.firestore.FieldValue.serverTimestamp()
+                })).catch(error => console.error("Error updating violation:", error));
+                applyFocusOutcome(leave.doc, { warn: true });
+                return;
+            }
+            if (durationSec < focusSettings.ignoreUnderSeconds) return;
+            const doc = recordFocusEvent('window_leave', 'Left the assignment window', { durationSec });
+            applyFocusOutcome(doc, { warn: true });
+        }
+
+        function pollFocusState() {
+            if (!focusModeActive || isSubmitted) return;
+            const present = document.hasFocus() && !document.hidden;
+            if (!present && !focusLeave) beginFocusLeave();
+            else if (present && focusLeave) endFocusLeave();
+        }
+
+        function handleBlockedAction(event, type, mode, description, message) {
+            if (mode === 'allow') return;
+            event.preventDefault();
+            if (mode === 'block_count' && Date.now() - (focusLastEventAt[type] || 0) > 3000) {
+                focusLastEventAt[type] = Date.now();
+                const doc = recordFocusEvent(type, description);
+                applyFocusOutcome(doc, { warn: true });
+                if (focusSettings.warn !== 'none') return;
+            }
+            showToast(message, { color: 'red', duration: 2000, position: 'bottom-center' });
         }
 
         function handleContextMenu(event) {
             if (!focusModeActive || isSubmitted) return;
-            event.preventDefault();
-            logViolation('right_click', 'Right-click blocked');
-            showToast("Right-click is disabled in Focus Mode.", { color: 'red', duration: 2000, position: 'bottom-center' });
+            handleBlockedAction(event, 'right_click', focusSettings.rightClick, 'Right-click blocked', 'Right-click is disabled during this assignment.');
         }
 
         function handleDragStart(event) {
             if (!focusModeActive || isSubmitted) return;
-            event.preventDefault();
-            logViolation('drag_drop', 'Drag-and-drop blocked');
-            showToast("Drag-and-drop is disabled in Focus Mode.", { color: 'red', duration: 2000, position: 'bottom-center' });
+            handleBlockedAction(event, 'drag_drop', focusSettings.dragDrop, 'Drag-and-drop blocked', 'Drag-and-drop is disabled during this assignment.');
         }
 
         function handleWindowBlur() {
             if (!focusModeActive || isSubmitted) return;
-
-            violationCount++;
-
-            logViolation('window_blur', 'Window lost focus (tab switch or sidebar click)');
-
-            // Update title as warning
-            document.title = "⚠️ RETURN TO TEST";
-
-            if (focusModeAction === 'submit') {
-                // Auto-submit the assignment
-                handleFocusViolationSubmit();
-            } else if (focusModeAction === 'warn') {
-                // Show lockout overlay
-                showLockoutOverlay();
-            }
-            // 'log' mode just logs the violation, no overlay
+            // A blur caused by clicking into an iframe leaves the page focused, so confirm first.
+            setTimeout(() => {
+                if (!document.hasFocus() || document.hidden) beginFocusLeave();
+            }, 300);
         }
 
         function handleWindowFocus() {
             if (!focusModeActive) return;
-
-            // Restore title
-            document.title = assignmentData.name + " - IterātED";
+            if (!document.hidden) endFocusLeave();
         }
 
         function handleKeyDown(event) {
-            if (!focusModeActive || isSubmitted) return;
+            if (!focusModeActive || isSubmitted || focusSettings.shortcuts === 'allow') return;
 
             // Block F12 (Dev tools), Ctrl+Shift+I (Dev tools), Ctrl+P (Print), Ctrl+S (Save)
             const blockedKeys = ['F12'];
@@ -2059,9 +2170,7 @@
             ];
 
             if (blockedKeys.includes(event.key)) {
-                event.preventDefault();
-                logViolation('blocked_key', `Blocked key: ${event.key}`);
-                showToast(`${event.key} is disabled in Focus Mode.`, { color: 'red', duration: 2000, position: 'bottom-center' });
+                handleBlockedAction(event, 'blocked_key', focusSettings.shortcuts, `Blocked key: ${event.key}`, `${event.key} is disabled during this assignment.`);
                 return;
             }
 
@@ -2070,9 +2179,7 @@
                 const shiftMatches = combo.shift === event.shiftKey;
                 if (combo.ctrl && event.ctrlKey && shiftMatches &&
                     event.key.toLowerCase() === combo.key) {
-                    event.preventDefault();
-                    logViolation('blocked_shortcut', `Blocked shortcut: Ctrl+${event.shiftKey ? 'Shift+' : ''}${combo.key.toUpperCase()}`);
-                    showToast("This keyboard shortcut is disabled in Focus Mode.", { color: 'red', duration: 2000, position: 'bottom-center' });
+                    handleBlockedAction(event, 'blocked_shortcut', focusSettings.shortcuts, `Blocked shortcut: Ctrl+${event.shiftKey ? 'Shift+' : ''}${combo.key.toUpperCase()}`, "This keyboard shortcut is disabled during this assignment.");
                     return;
                 }
             }
@@ -2080,47 +2187,14 @@
 
         function handleVisibilityChange() {
             if (!focusModeActive || isSubmitted) return;
-
-            if (document.hidden) {
-                // Tab was switched away
-                violationCount++;
-
-                logViolation('tab_hidden', 'Tab became hidden (tab switch)');
-
-                document.title = "⚠️ RETURN TO TEST";
-
-                if (focusModeAction === 'submit') {
-                    handleFocusViolationSubmit();
-                } else if (focusModeAction === 'warn') {
-                    showLockoutOverlay();
-                }
-            }
+            if (document.hidden) beginFocusLeave();
+            else if (document.hasFocus()) endFocusLeave();
         }
 
-        async function logViolation(violationType, description) {
-            try {
-                await db.collection("focusViolations").add({
-                    studentEmail: userProfile.email,
-                    studentName: userProfile.name,
-                    assignmentId: assignmentData.id,
-                    violationType: violationType,
-                    description: description,
-                    slideIndex: currentSlideIndex,
-                    timestamp: firebase.firestore.FieldValue.serverTimestamp()
-                });
-            } catch (error) {
-                console.error("Error logging violation:", error);
-            }
-        }
-
-        function showLockoutOverlay() {
+        function showLockoutOverlay(message, result) {
             const overlay = document.getElementById('focusLockoutOverlay');
-            const violationNum = document.getElementById('violationNum');
-            const lockoutMessage = document.getElementById('lockoutMessage');
-
-            violationNum.textContent = violationCount;
-            lockoutMessage.textContent = "You left the assignment window. This has been logged.";
-
+            document.getElementById('violationNum').textContent = (result || focusEvaluate()).strikes;
+            document.getElementById('lockoutMessage').textContent = message || "You left the assignment window. This has been logged.";
             overlay.classList.remove('hidden');
         }
 
@@ -2130,18 +2204,19 @@
             document.title = assignmentData.name + " - IterātED";
         }
 
-        async function handleFocusViolationSubmit() {
+        async function handleFocusViolationSubmit(result) {
             if (isSubmitted) return;
+            // Stop monitoring first so the submit itself cannot trigger more events.
+            focusModeActive = false;
+            clearInterval(focusPollTimer);
+            const strikes = (result || focusEvaluate()).strikes;
 
             try {
-                // Show lockout overlay with submit message
                 const overlay = document.getElementById('focusLockoutOverlay');
-                const violationNum = document.getElementById('violationNum');
-                const lockoutMessage = document.getElementById('lockoutMessage');
                 const returnBtn = document.getElementById('returnToAssignmentBtn');
 
-                violationNum.textContent = violationCount;
-                lockoutMessage.textContent = "Your assignment has been automatically submitted due to a Focus Mode violation.";
+                document.getElementById('violationNum').textContent = strikes;
+                document.getElementById('lockoutMessage').textContent = `Your assignment was submitted automatically after ${strikes} Focus Mode violation${strikes === 1 ? '' : 's'}.`;
                 returnBtn.textContent = "View Results";
                 returnBtn.onclick = function () {
                     dismissLockoutOverlay();
@@ -2149,6 +2224,8 @@
                 };
 
                 overlay.classList.remove('hidden');
+
+                await flushFocusLogs();
 
                 // Create submissionStatus document (merge keeps server-written aura fields)
                 const statusRef = db.collection("submissionStatus").doc(`${assignmentData.id}_${userProfile.email}`);
@@ -2159,7 +2236,7 @@
                     status: 'submitted',
                     timestamp: firebase.firestore.FieldValue.serverTimestamp(),
                     submittedByFocusViolation: true,
-                    violationCount: violationCount
+                    violationCount: strikes
                 }, { merge: true });
 
                 // Aura eligibility and amount are decided by the server
@@ -2169,12 +2246,13 @@
                 }
 
                 isSubmitted = true;
-                focusModeActive = false; // Disable further monitoring
 
-                showToast("Assignment auto-submitted due to Focus Mode violation.", { color: 'red', duration: 7000 });
+                showToast("Assignment auto-submitted due to Focus Mode violations.", { color: 'red', duration: 7000 });
 
             } catch (error) {
                 console.error("Error auto-submitting assignment:", error);
+                focusModeActive = true;
+                focusPollTimer = setInterval(pollFocusState, 1000);
                 showToast("Error during auto-submit. Please contact your teacher.", { color: 'red' });
             }
         }
@@ -2643,12 +2721,18 @@
                 perQuestionHTML += `<div ${clickHandler} class="flex justify-between items-center bg-gray-700 p-3 rounded-lg ${cursorClass} ${hoverClass} ${opacityClass} transition-colors"><span class="font-medium">${escapeHtml(questionLabel)}${weightTag}</span><span class="font-bold ${color}">${displayScore}</span></div>`;
             }
             const overallAverage = questionCount > 0 ? QuestionWeights.weightedAverage(summaryScores, questionWeights).toFixed(1) : '0.0';
-            const overallColor = overallAverage >= 90 ? 'text-green-400' : overallAverage >= 60 ? 'text-yellow-400' : 'text-red-400';
+            const focusResult = focusSettings ? focusEvaluate() : null;
+            const focusPointsOff = focusResult ? focusResult.pointsOff : 0;
+            const displayAverage = focusPointsOff > 0 ? FocusPolicy.applyPoints(parseFloat(overallAverage), focusResult).toFixed(1) : overallAverage;
+            const overallColor = displayAverage >= 90 ? 'text-green-400' : displayAverage >= 60 ? 'text-yellow-400' : 'text-red-400';
 
             if (hideScores) {
                 document.getElementById('overallScore').innerHTML = `<span class="text-gray-400">—</span>`;
             } else {
-                document.getElementById('overallScore').innerHTML = `<span class="${overallColor}">${overallAverage}%</span>`;
+                const deductionNote = focusPointsOff > 0
+                    ? `<span class="block text-sm font-normal text-red-300 mt-1" title="Focus Mode violations: ${focusResult.strikes}">${overallAverage}% − ${focusPointsOff} for Focus Mode violations</span>`
+                    : '';
+                document.getElementById('overallScore').innerHTML = `<span class="${overallColor}">${displayAverage}%</span>${deductionNote}`;
             }
             document.getElementById('perQuestionScores').innerHTML = perQuestionHTML;
 
@@ -3532,6 +3616,7 @@
                     // Aura is awarded once per assignment, based on overall average, at submit time
                     try {
                         // The server recomputes eligibility and the amount from the assignment's rules
+                        if (focusSettings) await flushFocusLogs();
                         const awardResult = await awardAuraSecurely('submission', 'overall');
 
                         if (awardResult.awarded) {
