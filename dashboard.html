@@ -2552,9 +2552,49 @@
             }
         }
 
+        // A lesson's student record mixes violations from the lesson and its linked assignments,
+        // so each assignment's events are evaluated under that assignment's own settings.
+        function focusSettingsFor(targetAssignmentId) {
+            const source = !targetAssignmentId || targetAssignmentId === assignmentData.id
+                ? assignmentData
+                : (window.linkedAssignmentsData || {})[targetAssignmentId];
+            return source ? FocusPolicy.fromAssignment(source) : null;
+        }
+
+        function evaluateFocusByAssignment(violations) {
+            const groups = new Map();
+            (violations || []).forEach(v => {
+                const key = v.assignmentId || assignmentData.id;
+                if (!groups.has(key)) groups.set(key, []);
+                groups.get(key).push(v);
+            });
+            const results = [];
+            groups.forEach((list, key) => {
+                const settings = focusSettingsFor(key);
+                results.push({ settings, result: FocusPolicy.evaluate(settings || {}, list) });
+            });
+            return results;
+        }
+
+        function mergeFocusResults(results) {
+            const sum = key => results.reduce((n, r) => n + (Number(r[key]) || 0), 0);
+            return {
+                entries: results.flatMap(r => r.entries).sort((a, b) => (a.violation.clientTime || 0) - (b.violation.clientTime || 0)),
+                strikes: sum('strikes'),
+                forgiven: sum('forgiven'),
+                excused: sum('excused'),
+                logged: sum('logged'),
+                awaySeconds: sum('awaySeconds'),
+                pointsOff: Math.min(100, sum('pointsOff')),
+                auraLoss: sum('auraLoss'),
+                auraForfeit: results.some(r => r.auraForfeit),
+                shouldLock: results.some(r => r.shouldLock)
+            };
+        }
+
         function getFocusResult(student) {
-            const settings = FocusPolicy.fromAssignment(assignmentData);
-            return settings ? FocusPolicy.evaluate(settings, student.violations || []) : null;
+            const evaluated = evaluateFocusByAssignment(student.violations).filter(e => e.settings);
+            return evaluated.length ? mergeFocusResults(evaluated.map(e => e.result)) : null;
         }
 
         // Excusing is recorded on each violation; scores, the dashboard and Aura all follow it.
@@ -2572,9 +2612,13 @@
                     const v = (student.violations || []).find(x => x.id === id);
                     if (v) v.excused = excused;
                 });
-                const settings = FocusPolicy.fromAssignment(assignmentData);
-                if (settings && settings.auraMode !== 'none' && student.isSubmitted) {
-                    const { data } = await functions.httpsCallable('adjustFocusAura')({ assignmentId: assignmentData.id, studentEmail });
+                // Each affected assignment (lesson or child) is reconciled under its own settings;
+                // the callable checks that assignment's submission status.
+                const affected = new Set((student.violations || []).filter(v => ids.includes(v.id)).map(v => v.assignmentId || assignmentData.id));
+                for (const targetId of affected) {
+                    const settings = focusSettingsFor(targetId);
+                    if (!settings || settings.auraMode === 'none') continue;
+                    const { data } = await functions.httpsCallable('adjustFocusAura')({ assignmentId: targetId, studentEmail });
                     if (data && data.adjusted) {
                         showToast(`Aura ${data.delta > 0 ? 'restored' : 'reduced'}: ${data.delta > 0 ? '+' : ''}${data.delta} ✧`, { color: 'yellow' });
                     }
@@ -2602,7 +2646,7 @@
             const student = allStudentData.find(s => s.email === studentEmail);
             if (!student) return;
             const settings = FocusPolicy.fromAssignment(assignmentData);
-            const result = FocusPolicy.evaluate(settings || {}, student.violations || []);
+            const result = mergeFocusResults(evaluateFocusByAssignment(student.violations).map(e => e.result));
 
             const sortedStudents = getCurrentlySortedStudents();
             const studentIndex = sortedStudents.findIndex(s => s.email === studentEmail);

@@ -1817,7 +1817,7 @@
 
             // Initialize Focus Mode if enabled (only for non-teacher accounts)
             if (assignmentData.focusModeEnabled && !TEACHER_EMAILS.map(e => e.toLowerCase()).includes(userProfile.email.toLowerCase())) {
-                initializeFocusMode();
+                await initializeFocusMode();
             }
 
             const urlParams = new URLSearchParams(window.location.search);
@@ -1961,7 +1961,7 @@
         // FOCUS MODE FUNCTIONS
         // ===============================
 
-        function initializeFocusMode() {
+        async function initializeFocusMode() {
             if (focusModeInitialized) return;
             focusSettings = FocusPolicy.fromAssignment(assignmentData);
             if (!focusSettings) return;
@@ -1972,7 +1972,8 @@
             indicator.title = "Focus Mode is on:\n" + FocusPolicy.describe(focusSettings).join("\n");
             indicator.classList.remove('hidden');
 
-            loadFocusViolations();
+            // Existing strikes must be loaded before the summary renders or any new event is judged.
+            await startFocusViolationListener();
 
             if (focusSettings.rightClick !== 'allow') document.addEventListener('contextmenu', handleContextMenu);
             if (focusSettings.dragDrop !== 'allow') document.addEventListener('dragstart', handleDragStart);
@@ -1985,19 +1986,40 @@
             focusPollTimer = setInterval(pollFocusState, 1000);
         }
 
-        async function loadFocusViolations() {
-            try {
-                const snapshot = await db.collection("focusViolations")
+        // Live subscription so teacher excuse/restore changes reach an open session, and so the
+        // first snapshot (existing strikes) is available before events are evaluated.
+        function startFocusViolationListener() {
+            return new Promise(resolve => {
+                let settled = false;
+                const finish = () => { if (!settled) { settled = true; resolve(); } };
+                const key = d => `${d.violationType}|${d.clientTime}`;
+                // Never block the assignment for long if the network is slow.
+                setTimeout(finish, 5000);
+                db.collection("focusViolations")
                     .where("studentEmail", "==", userProfile.email)
                     .where("assignmentId", "==", assignmentData.id)
-                    .get();
-                const loaded = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                const known = new Set(loaded.map(d => `${d.violationType}|${d.clientTime}`));
-                focusViolationDocs = loaded.concat(focusViolationDocs.filter(d => !known.has(`${d.violationType}|${d.clientTime}`)));
-            } catch (error) {
-                console.error("Error loading violations:", error);
-            }
-            updateFocusIndicator(focusEvaluate());
+                    .onSnapshot(snapshot => {
+                        const loaded = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                        // Keep local objects (pending writes, open leave episodes) and copy server state onto them.
+                        const local = new Map(focusViolationDocs.map(d => [key(d), d]));
+                        const merged = loaded.map(l => {
+                            const mine = local.get(key(l));
+                            if (!mine) return l;
+                            mine.id = l.id;
+                            mine.excused = l.excused;
+                            return mine;
+                        });
+                        const mergedKeys = new Set(merged.map(key));
+                        focusViolationDocs = merged.concat(focusViolationDocs.filter(d => !mergedKeys.has(key(d))));
+                        updateFocusIndicator(focusEvaluate());
+                        const summary = document.getElementById('summaryContainer');
+                        if (settled && summary && !summary.classList.contains('hidden') && assignmentData.type !== 'blank') showSummary();
+                        finish();
+                    }, error => {
+                        console.error("Error loading violations:", error);
+                        finish();
+                    });
+            });
         }
 
         function focusEvaluate() {

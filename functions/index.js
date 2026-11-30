@@ -183,23 +183,29 @@ async function loadSubmissions(assignmentId, email) {
   return snap.docs.map(doc => doc.data());
 }
 
-// Submission Aura after any Focus Mode Aura penalty. Violations are re-read each time, so
-// excusing one on the dashboard and calling adjustFocusAura restores the Aura.
-async function computeSubmissionAmount(assignment, assignmentId, email, status) {
-  if (!aura.isOnTime(assignment)) return 0;
+// Submission Aura before any Focus Mode penalty, ignoring the due time. Eligibility is decided
+// once, when the award is made, and stored as earnedAura.submittedBaseAmount so that later
+// reconciliation never depends on the current time.
+async function computeBaseAward(assignment, assignmentId, email, status) {
   const submissions = await loadSubmissions(assignmentId, email);
   const questionCount = aura.getQuestionCount(assignment);
-  const base = aura.computeSubmissionAward(assignment, {
+  return aura.computeSubmissionAward(assignment, {
     overallAverage: aura.computeOverallAverage(submissions, questionCount, aura.getQuestionWeights(assignment, questionCount)),
     watchTimeSeconds: Number(status.watchTime) || 0
   });
+}
+
+// Applies the assignment's Focus Mode Aura penalty to a base award.
+function applyFocusAura(assignment, base, violationDocs) {
   const focusSettings = FocusPolicy.fromAssignment(assignment);
   if (!focusSettings || base <= 0 || focusSettings.auraMode === 'none') return base;
-  const snap = await db.collection('focusViolations')
+  return FocusPolicy.applyAura(base, FocusPolicy.evaluate(focusSettings, violationDocs));
+}
+
+function focusViolationsQuery(assignmentId, email) {
+  return db.collection('focusViolations')
     .where('studentEmail', '==', email)
-    .where('assignmentId', '==', assignmentId)
-    .get();
-  return FocusPolicy.applyAura(base, FocusPolicy.evaluate(focusSettings, snap.docs.map(doc => doc.data())));
+    .where('assignmentId', '==', assignmentId);
 }
 
 exports.awardAura = onCall(async (request) => {
@@ -225,13 +231,19 @@ exports.awardAura = onCall(async (request) => {
   const status = statusSnap.exists ? statusSnap.data() : {};
 
   let amount = 0;
+  let baseAmount = 0;
   let uniqueKey = '';
   if (triggerType === 'submission') {
     if (status.status !== 'submitted') {
       return { awarded: false, reason: 'not-submitted' };
     }
     uniqueKey = 'overall';
-    amount = await computeSubmissionAmount(assignment, assignmentId, student.email, status);
+    baseAmount = aura.isOnTime(assignment) ? await computeBaseAward(assignment, assignmentId, student.email, status) : 0;
+    const focusSettings = FocusPolicy.fromAssignment(assignment);
+    const violationDocs = focusSettings && focusSettings.auraMode !== 'none' && baseAmount > 0
+      ? (await focusViolationsQuery(assignmentId, student.email).get()).docs.map(doc => doc.data())
+      : [];
+    amount = applyFocusAura(assignment, baseAmount, violationDocs);
   } else if (triggerType === 'watch_time') {
     const rule = aura.findWatchTimeRule(assignment, String(data.key || ''));
     if (rule && (Number(status.watchTime) || 0) / 60 >= (rule.minutesRequired || 0)) {
@@ -254,7 +266,9 @@ exports.awardAura = onCall(async (request) => {
     }
   }
 
-  if (amount <= 0 || !uniqueKey) {
+  // A fully forfeited submission award is still recorded so a later excuse can restore it.
+  const forfeited = triggerType === 'submission' && baseAmount > 0;
+  if ((amount <= 0 && !forfeited) || !uniqueKey) {
     return { awarded: false, reason: 'not-eligible' };
   }
 
@@ -279,8 +293,9 @@ exports.awardAura = onCall(async (request) => {
       };
       if (triggerType === 'submission') {
         if (earned.submittedAuraAwarded) return { awarded: false, reason: 'already-awarded' };
-        update.submittedAuraAwarded = true;
+        update.submittedAuraAwarded = amount > 0;
         update.submittedAuraAmount = amount;
+        update.submittedBaseAmount = baseAmount;
       } else if (triggerType === 'watch_time') {
         if (awardedRuleIds.includes(uniqueKey)) return { awarded: false, reason: 'already-awarded' };
         update.awardedRuleIds = FieldValue.arrayUnion(uniqueKey);
@@ -289,11 +304,13 @@ exports.awardAura = onCall(async (request) => {
         update.awardedQuestions = FieldValue.arrayUnion(uniqueKey);
       }
 
+      tx.set(earnedRef, update, { merge: true });
+      if (amount <= 0) return { awarded: false, reason: 'focus-penalty' };
+
       const current = studentSnap.data();
       const newBalance = (Number(current.auraBalance) || 0) + amount;
       const newLifetime = (Number(current.auraLifetime) || 0) + amount;
 
-      tx.set(earnedRef, update, { merge: true });
       tx.update(student.ref, { auraBalance: newBalance, auraLifetime: newLifetime });
       tx.set(db.collection('auraTransactions').doc(), {
         studentEmail: student.email,
@@ -338,30 +355,46 @@ exports.adjustFocusAura = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'assignmentId and studentEmail are required.');
   }
 
-  const assignmentSnap = await db.collection('assignments').doc(assignmentId).get();
-  if (!assignmentSnap.exists) throw new HttpsError('not-found', 'Assignment not found.');
-  const assignment = assignmentSnap.data();
+  const assignmentRef = db.collection('assignments').doc(assignmentId);
   const statusRef = db.collection('submissionStatus').doc(`${assignmentId}_${email}`);
-  const status = (await statusRef.get()).data() || {};
-  if (status.status !== 'submitted') return { adjusted: false, reason: 'not-submitted' };
-
-  const studentSnap = await db.collection('students').where('email', '==', email).limit(1).get();
-  if (studentSnap.empty) throw new HttpsError('not-found', 'Student not found.');
-  const studentRef = studentSnap.docs[0].ref;
-  const expected = await computeSubmissionAmount(assignment, assignmentId, email, status);
   const earnedRef = db.collection('earnedAura').doc(`${assignmentId}_${email}`);
+  const studentQuery = await db.collection('students').where('email', '==', email).limit(1).get();
+  if (studentQuery.empty) throw new HttpsError('not-found', 'Student not found.');
+  const studentRef = studentQuery.docs[0].ref;
 
+  // Awards made before base amounts were stored: rebuild the base once, outside the transaction.
+  // Anything that was actually awarded was on time; otherwise judge by the due time.
+  const preEarned = (await earnedRef.get()).data() || {};
+  let fallbackBase = null;
+  if (typeof preEarned.submittedBaseAmount !== 'number') {
+    const pre = (await Promise.all([assignmentRef.get(), statusRef.get()])).map(snap => snap.data() || {});
+    fallbackBase = preEarned.submittedAuraAwarded || aura.isOnTime(pre[0])
+      ? await computeBaseAward(pre[0], assignmentId, email, pre[1])
+      : 0;
+  }
+
+  // Violations, settings and the current award are all read inside the transaction, so a retry
+  // after a concurrent excuse/restore recomputes from fresh data.
   return db.runTransaction(async (tx) => {
-    const earnedSnap = await tx.get(earnedRef);
-    const studentDoc = await tx.get(studentRef);
+    const [assignmentSnap, statusSnap, earnedSnap, studentDoc, violationSnap] = await Promise.all([
+      tx.get(assignmentRef), tx.get(statusRef), tx.get(earnedRef), tx.get(studentRef), tx.get(focusViolationsQuery(assignmentId, email))
+    ]);
+    if (!assignmentSnap.exists) throw new HttpsError('not-found', 'Assignment not found.');
+    if ((statusSnap.data() || {}).status !== 'submitted') return { adjusted: false, reason: 'not-submitted' };
+    const assignment = assignmentSnap.data();
     const earned = earnedSnap.exists ? earnedSnap.data() : {};
+    const base = typeof earned.submittedBaseAmount === 'number' ? earned.submittedBaseAmount : fallbackBase;
+    if (base === null) throw new HttpsError('aborted', 'Aura record changed. Try again.');
+    const expected = applyFocusAura(assignment, base, violationSnap.docs.map(doc => doc.data()));
     const current = earned.submittedAuraAwarded ? (Number(earned.submittedAuraAmount) || 0) : 0;
     const delta = expected - current;
     if (delta === 0) return { adjusted: false, reason: 'no-change', amount: current };
 
     const student = studentDoc.data();
-    const newBalance = Math.max(0, (Number(student.auraBalance) || 0) + delta);
-    const newLifetime = Math.max(0, (Number(student.auraLifetime) || 0) + delta);
+    // Not clamped at zero: if the student already spent the Aura, the shortfall stays as a
+    // negative balance and is repaid from future earnings, so excusing and restoring is symmetric.
+    const newBalance = (Number(student.auraBalance) || 0) + delta;
+    const newLifetime = (Number(student.auraLifetime) || 0) + delta;
     tx.set(earnedRef, {
       studentEmail: email,
       studentName: student.name || email,
@@ -369,6 +402,7 @@ exports.adjustFocusAura = onCall(async (request) => {
       teacherEmail: aura.normalizeTeacherEmail(assignment.teacherEmail),
       submittedAuraAwarded: expected > 0,
       submittedAuraAmount: expected,
+      submittedBaseAmount: base,
       lastUpdated: FieldValue.serverTimestamp()
     }, { merge: true });
     tx.update(studentRef, { auraBalance: newBalance, auraLifetime: newLifetime });
