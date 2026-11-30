@@ -1232,7 +1232,8 @@
                     auraOnTime: source.auraOnTime || false,
                     auraDueAt: source.auraDueAt || null,
                     focusModeEnabled: source.focusModeEnabled || false,
-                    focusModeAction: source.focusModeAction || 'log'
+                    focusModeAction: source.focusModeAction || 'log',
+                    ...(source.focusSettings ? { focusSettings: source.focusSettings } : {})
                 };
 
                 if (Array.isArray(source.questionWeights)) shareData.questionWeights = source.questionWeights;

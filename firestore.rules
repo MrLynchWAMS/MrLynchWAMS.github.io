@@ -86,7 +86,13 @@ service cloud.firestore {
       allow read, write, delete: if isTeacher();
       allow read: if request.auth != null && resource.data.studentEmail == authEmail();
       allow create: if request.auth != null
-        && request.resource.data.studentEmail.lower() == authEmail();
+        && request.resource.data.studentEmail.lower() == authEmail()
+        && !('excused' in request.resource.data);
+      // A student's page fills in how long they were away once they return.
+      allow update: if request.auth != null
+        && resource.data.studentEmail.lower() == authEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['durationSec', 'returnedAt'])
+        && request.resource.data.durationSec >= resource.data.durationSec;
     }
 
     // Doc ids: {assignmentId}_{studentEmail}_{slideIndex}

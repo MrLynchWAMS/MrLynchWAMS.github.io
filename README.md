@@ -59,7 +59,7 @@ Choice questions default to the marked-answer scorer. In **Grader**, choose **Si
 
 1. As a student (Google and passcode), open the console and try `firebase.firestore().collection('students').doc(id).update({auraBalance: 1e5})` → must be `permission-denied`. Same for `auraPurchases.add(...)`, `earnedAura`, `auraTransactions`, and reading/writing another student's `submissions`.
 2. Buy an item (and a free tier-perk item): balance drops by the store price, a pending `auraPurchases` doc and an `auraTransactions` doc appear; teacher approves/denies in `aura-purchases.html`.
-3. Submit an assignment with aura rules: aura awarded once; resubmitting does not award again. Repeat for video question/watch-time rules and focus-mode auto-submit.
+3. Submit an assignment with aura rules: aura awarded once; resubmitting does not award again. Repeat for video question/watch-time rules and focus-mode behavior (grace thresholds, point/Aura penalties, optional lock, teacher excuse).
 4. Teacher dashboards, export, roster and class dashboard still load for teachers and co-teachers.
 
 ### Remaining risks / follow-ups
@@ -67,3 +67,11 @@ Choice questions default to the marked-answer scorer. In **Grader**, choose **Si
 - **Grading still runs in the browser.** Scores in `submissions` are written by the client, so the server can verify ownership, rules, timing, attempt locks and idempotency, but not that a score was honestly earned. A student could still forge a high `submissions.score`. Follow-up: run checkers server-side (or have a function write the score).
 - **Passcodes are readable** by any signed-in user because `students` is readable for leaderboards. A classmate could read a passcode and sign in as someone else. Follow-up: move `passcode` to a teacher-only collection (or store a hash) and update `roster.html`.
 - `question_correct` rules no longer pay out at submit time (they previously matched with `minScore = 0`); they pay only through the per-question trigger.
+
+## Focus Mode
+
+Per-assignment `focusSettings` (see `shared/focus-policy.js`) control what counts as a violation: right-click/drag/shortcut modes (allow, block, block and count), ignore/brief-leave thresholds, free strikes, point deduction, Aura penalty and optional lock. Violation docs store raw facts; `FocusPolicy.evaluate` computes counted vs. forgiven status everywhere (student page, dashboard, Cloud Functions). Legacy `focusModeAction` assignments map to a `legacy` preset.
+
+- `functions/focus-policy.js` must stay byte-identical to `shared/focus-policy.js` (`cp shared/focus-policy.js functions/focus-policy.js`; enforced by tests).
+- Teachers can excuse violations on the dashboard; the `adjustFocusAura` callable then recalculates the Aura award.
+- Deploy: `firebase deploy --only functions,firestore:rules`. Tests: `node --test tests/ functions/`.

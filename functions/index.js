@@ -5,6 +5,7 @@ const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { setGlobalOptions } = require('firebase-functions/v2');
 const admin = require('firebase-admin');
 const aura = require('./aura');
+const FocusPolicy = require('./focus-policy');
 
 setGlobalOptions({ region: 'us-central1', cors: true, invoker: 'public' });
 
@@ -182,6 +183,25 @@ async function loadSubmissions(assignmentId, email) {
   return snap.docs.map(doc => doc.data());
 }
 
+// Submission Aura after any Focus Mode Aura penalty. Violations are re-read each time, so
+// excusing one on the dashboard and calling adjustFocusAura restores the Aura.
+async function computeSubmissionAmount(assignment, assignmentId, email, status) {
+  if (!aura.isOnTime(assignment)) return 0;
+  const submissions = await loadSubmissions(assignmentId, email);
+  const questionCount = aura.getQuestionCount(assignment);
+  const base = aura.computeSubmissionAward(assignment, {
+    overallAverage: aura.computeOverallAverage(submissions, questionCount, aura.getQuestionWeights(assignment, questionCount)),
+    watchTimeSeconds: Number(status.watchTime) || 0
+  });
+  const focusSettings = FocusPolicy.fromAssignment(assignment);
+  if (!focusSettings || base <= 0 || focusSettings.auraMode === 'none') return base;
+  const snap = await db.collection('focusViolations')
+    .where('studentEmail', '==', email)
+    .where('assignmentId', '==', assignmentId)
+    .get();
+  return FocusPolicy.applyAura(base, FocusPolicy.evaluate(focusSettings, snap.docs.map(doc => doc.data())));
+}
+
 exports.awardAura = onCall(async (request) => {
   const student = await resolveStudent(request);
   const data = request.data || {};
@@ -211,14 +231,7 @@ exports.awardAura = onCall(async (request) => {
       return { awarded: false, reason: 'not-submitted' };
     }
     uniqueKey = 'overall';
-    if (aura.isOnTime(assignment)) {
-      const submissions = await loadSubmissions(assignmentId, student.email);
-      const questionCount = aura.getQuestionCount(assignment);
-      amount = aura.computeSubmissionAward(assignment, {
-        overallAverage: aura.computeOverallAverage(submissions, questionCount, aura.getQuestionWeights(assignment, questionCount)),
-        watchTimeSeconds: Number(status.watchTime) || 0
-      });
-    }
+    amount = await computeSubmissionAmount(assignment, assignmentId, student.email, status);
   } else if (triggerType === 'watch_time') {
     const rule = aura.findWatchTimeRule(assignment, String(data.key || ''));
     if (rule && (Number(status.watchTime) || 0) / 60 >= (rule.minutesRequired || 0)) {
@@ -306,6 +319,73 @@ exports.awardAura = onCall(async (request) => {
     console.error('awardAura failed', error);
     throw new HttpsError('internal', 'Could not award Aura.');
   }
+});
+
+// ---------------------------------------------------------------------------
+// Teacher-only: re-applies the Focus Mode Aura penalty after violations are excused or
+// restored. Moves the student's Aura by the difference between what they were given for
+// this submission and what they should now have.
+// ---------------------------------------------------------------------------
+exports.adjustFocusAura = onCall(async (request) => {
+  const callerEmail = requireAuthEmail(request);
+  if (!(await isTeacherEmail(callerEmail))) {
+    throw new HttpsError('permission-denied', 'Teachers only.');
+  }
+  const data = request.data || {};
+  const assignmentId = String(data.assignmentId || '').trim();
+  const email = lowerEmail(data.studentEmail);
+  if (!assignmentId || !email) {
+    throw new HttpsError('invalid-argument', 'assignmentId and studentEmail are required.');
+  }
+
+  const assignmentSnap = await db.collection('assignments').doc(assignmentId).get();
+  if (!assignmentSnap.exists) throw new HttpsError('not-found', 'Assignment not found.');
+  const assignment = assignmentSnap.data();
+  const statusRef = db.collection('submissionStatus').doc(`${assignmentId}_${email}`);
+  const status = (await statusRef.get()).data() || {};
+  if (status.status !== 'submitted') return { adjusted: false, reason: 'not-submitted' };
+
+  const studentSnap = await db.collection('students').where('email', '==', email).limit(1).get();
+  if (studentSnap.empty) throw new HttpsError('not-found', 'Student not found.');
+  const studentRef = studentSnap.docs[0].ref;
+  const expected = await computeSubmissionAmount(assignment, assignmentId, email, status);
+  const earnedRef = db.collection('earnedAura').doc(`${assignmentId}_${email}`);
+
+  return db.runTransaction(async (tx) => {
+    const earnedSnap = await tx.get(earnedRef);
+    const studentDoc = await tx.get(studentRef);
+    const earned = earnedSnap.exists ? earnedSnap.data() : {};
+    const current = earned.submittedAuraAwarded ? (Number(earned.submittedAuraAmount) || 0) : 0;
+    const delta = expected - current;
+    if (delta === 0) return { adjusted: false, reason: 'no-change', amount: current };
+
+    const student = studentDoc.data();
+    const newBalance = Math.max(0, (Number(student.auraBalance) || 0) + delta);
+    const newLifetime = Math.max(0, (Number(student.auraLifetime) || 0) + delta);
+    tx.set(earnedRef, {
+      studentEmail: email,
+      studentName: student.name || email,
+      assignmentId,
+      teacherEmail: aura.normalizeTeacherEmail(assignment.teacherEmail),
+      submittedAuraAwarded: expected > 0,
+      submittedAuraAmount: expected,
+      lastUpdated: FieldValue.serverTimestamp()
+    }, { merge: true });
+    tx.update(studentRef, { auraBalance: newBalance, auraLifetime: newLifetime });
+    tx.set(statusRef, { auraAwarded: expected > 0, auraAmount: expected }, { merge: true });
+    tx.set(db.collection('auraTransactions').doc(), {
+      studentEmail: email,
+      studentName: student.name || email,
+      teacherEmail: aura.normalizeTeacherEmail(assignment.teacherEmail),
+      type: 'focus_adjust',
+      amount: delta,
+      assignmentId,
+      performedBy: callerEmail,
+      balanceAfter: newBalance,
+      timestamp: FieldValue.serverTimestamp()
+    });
+    return { adjusted: true, amount: expected, delta };
+  });
 });
 
 // ---------------------------------------------------------------------------

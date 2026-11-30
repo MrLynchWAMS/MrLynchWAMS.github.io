@@ -12,10 +12,12 @@
     <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-app-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-firestore-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-functions-compat.js"></script>
     <script src="./shared/checker-runner.js"></script>
     <script src="./shared/blank-renderer.js"></script>
     <script src="./shared/similarity.js"></script>
     <script src="./shared/question-weights.js"></script>
+    <script src="./shared/focus-policy.js"></script>
     <style>
         .modal-content::-webkit-scrollbar {
             width: 8px;
@@ -358,6 +360,7 @@
         firebase.initializeApp(firebaseConfig);
         const db = firebase.firestore();
         const auth = firebase.auth();
+        const functions = firebase.functions();
 
         let assignmentData = null;
         let allStudentData = [];
@@ -1281,7 +1284,11 @@
                     }
                     return subs.sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0))[0]?.score || 0;
                 });
-                const studentAvg = latestScores.length > 0 ? QuestionWeights.weightedAverage(latestScores, questionWeights).toFixed(0) : '-';
+                const focusResult = getFocusResult(student);
+                const rawAvg = latestScores.length > 0 ? QuestionWeights.weightedAverage(latestScores, questionWeights) : null;
+                const studentAvg = rawAvg === null ? '-' : (focusResult && focusResult.pointsOff > 0
+                    ? `${FocusPolicy.applyPoints(rawAvg, focusResult).toFixed(0)} (−${focusResult.pointsOff})`
+                    : rawAvg.toFixed(0));
 
                 let avgScoreDisplay = '';
                 if (showScores) {
@@ -1298,13 +1305,17 @@
                     }
                 }
 
-                // Focus Mode violations
-                const violations = student.violations || [];
-                const violationCount = violations.length;
+                // Focus Mode violations: counted strikes (red) out of everything logged
+                const violationCount = focusResult ? focusResult.logged : 0;
                 let violationsCell = '';
                 if (showBehavior && hasFocusMode) {
                     if (violationCount > 0) {
-                        violationsCell = `<td class="px-2 py-4 whitespace-nowrap text-center cursor-pointer" onclick="showViolations('${escapeHtml(student.email)}')"><span class="text-red-400 font-bold">${escapeHtml(String(violationCount))}</span></td>`;
+                        const strikes = focusResult.strikes;
+                        const title = `${strikes} counted, ${focusResult.forgiven} forgiven, ${focusResult.excused} excused, ${violationCount - strikes - focusResult.forgiven - focusResult.excused} logged only`;
+                        const label = strikes > 0
+                            ? `<span class="text-red-400 font-bold">${escapeHtml(String(strikes))}</span><span class="text-gray-500 text-xs"> / ${escapeHtml(String(violationCount))}</span>`
+                            : `<span class="text-gray-400 text-xs">0 / ${escapeHtml(String(violationCount))}</span>`;
+                        violationsCell = `<td class="px-2 py-4 whitespace-nowrap text-center cursor-pointer" title="${escapeHtml(title)}" onclick="showViolations('${escapeHtml(student.email)}')">${label}</td>`;
                     } else {
                         violationsCell = `<td class="px-2 py-4 whitespace-nowrap text-center"><span class="text-gray-600">-</span></td>`;
                     }
@@ -2541,45 +2552,126 @@
             }
         }
 
+        function getFocusResult(student) {
+            const settings = FocusPolicy.fromAssignment(assignmentData);
+            return settings ? FocusPolicy.evaluate(settings, student.violations || []) : null;
+        }
+
+        // Excusing is recorded on each violation; scores, the dashboard and Aura all follow it.
+        async function setViolationsExcused(studentEmail, ids, excused) {
+            const student = allStudentData.find(s => s.email === studentEmail);
+            if (!student || ids.length === 0) return;
+            try {
+                const batch = db.batch();
+                ids.forEach(id => batch.update(db.collection("focusViolations").doc(id), {
+                    excused: excused,
+                    excusedBy: auth.currentUser ? auth.currentUser.email : null
+                }));
+                await batch.commit();
+                ids.forEach(id => {
+                    const v = (student.violations || []).find(x => x.id === id);
+                    if (v) v.excused = excused;
+                });
+                const settings = FocusPolicy.fromAssignment(assignmentData);
+                if (settings && settings.auraMode !== 'none' && student.isSubmitted) {
+                    const { data } = await functions.httpsCallable('adjustFocusAura')({ assignmentId: assignmentData.id, studentEmail });
+                    if (data && data.adjusted) {
+                        showToast(`Aura ${data.delta > 0 ? 'restored' : 'reduced'}: ${data.delta > 0 ? '+' : ''}${data.delta} ✧`, { color: 'yellow' });
+                    }
+                }
+                showToast(excused ? 'Violation excused' : 'Violation restored', { color: 'blue' });
+                showViolations(studentEmail);
+                displayStudentData();
+            } catch (error) {
+                console.error("Error updating violation:", error);
+                showToast("Could not update the violation.", { color: 'red' });
+            }
+        }
+
+        function toggleViolationExcused(studentEmail, violationId, excused) {
+            return setViolationsExcused(studentEmail, [violationId], excused);
+        }
+
+        function excuseAllViolations(studentEmail, excused) {
+            const student = allStudentData.find(s => s.email === studentEmail);
+            const ids = (student ? student.violations || [] : []).filter(v => v.id && !!v.excused !== excused).map(v => v.id);
+            return setViolationsExcused(studentEmail, ids, excused);
+        }
+
         function showViolations(studentEmail) {
             const student = allStudentData.find(s => s.email === studentEmail);
             if (!student) return;
+            const settings = FocusPolicy.fromAssignment(assignmentData);
+            const result = FocusPolicy.evaluate(settings || {}, student.violations || []);
 
             const sortedStudents = getCurrentlySortedStudents();
             const studentIndex = sortedStudents.findIndex(s => s.email === studentEmail);
             const displayName = hideNames && studentIndex > -1 ? `Student ${studentIndex + 1}` : student.name;
 
-            document.getElementById('modalTitle').innerHTML = `🔒 Focus Mode Violations for ${displayName}`;
+            document.getElementById('modalTitle').innerHTML = `🔒 Focus Mode Violations for ${escapeHtml(displayName)}`;
             document.getElementById('showAllAttemptsToggle').parentElement.classList.add('hidden');
             document.getElementById('bulkLockControls').classList.add('hidden');
 
-            const violations = (student.violations || []).sort((a, b) =>
-                (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0)
-            );
+            const typeLabels = {
+                'window_leave': '📱 Left Assignment Window',
+                'window_blur': '📱 Tab Switch / Sidebar',
+                'tab_hidden': '📱 Tab Hidden',
+                'right_click': '🖱️ Right-Click Attempt',
+                'drag_drop': '🖐️ Drag & Drop Attempt',
+                'blocked_key': '⌨️ Blocked Key',
+                'blocked_shortcut': '⌨️ Blocked Shortcut'
+            };
+            const statusStyles = {
+                counted: ['Counted', 'bg-red-900/30 border-red-700', 'text-red-400'],
+                forgiven: ['Forgiven (brief)', 'bg-blue-900/20 border-blue-800', 'text-blue-300'],
+                info: ['Logged only', 'bg-gray-700/40 border-gray-600', 'text-gray-400'],
+                excused: ['Excused by teacher', 'bg-green-900/20 border-green-800', 'text-green-400']
+            };
+
+            const consequences = [];
+            if (result.pointsOff > 0) consequences.push(`−${result.pointsOff} points off the overall score`);
+            if (result.auraForfeit) consequences.push("Aura for this assignment forfeited");
+            else if (result.auraLoss > 0) consequences.push(`−${result.auraLoss} Aura`);
+            if (result.shouldLock) consequences.push("Auto-submitted by Focus Mode");
 
             let contentHtml = '<div class="space-y-4">';
-            if (violations.length > 0) {
-                contentHtml += `<p class="text-red-400 font-semibold mb-4">Total Violations: ${escapeHtml(String(violations.length))}</p>`;
-                violations.forEach(violation => {
-                    const date = violation.timestamp ? new Date(violation.timestamp.seconds * 1000).toLocaleString() : 'N/A';
-                    const typeLabels = {
-                        'window_blur': '📱 Tab Switch / Sidebar',
-                        'tab_hidden': '📱 Tab Hidden',
-                        'right_click': '🖱️ Right-Click Attempt',
-                        'drag_drop': '🖐️ Drag & Drop Attempt',
-                        'blocked_key': '⌨️ Blocked Key',
-                        'blocked_shortcut': '⌨️ Blocked Shortcut'
-                    };
+            if (result.logged > 0) {
+                const awayText = result.awaySeconds > 0 ? ` · ${Math.round(result.awaySeconds)}s total away` : '';
+                contentHtml += `<div class="bg-gray-900 p-4 rounded-lg border border-gray-700">
+                    <p class="font-semibold"><span class="text-red-400">${escapeHtml(String(result.strikes))} counted</span>
+                    <span class="text-gray-400 text-sm">· ${escapeHtml(String(result.forgiven))} forgiven · ${escapeHtml(String(result.excused))} excused · ${escapeHtml(String(result.logged))} logged${escapeHtml(awayText)}</span></p>
+                    <p class="text-sm mt-1 ${consequences.length ? 'text-yellow-300' : 'text-gray-400'}">${consequences.length ? 'Current consequence: ' + escapeHtml(consequences.join('; ')) : 'No consequence applied.'}</p>
+                    <div class="mt-3 flex gap-2">
+                        <button class="px-3 py-1 text-sm bg-green-700 hover:bg-green-600 rounded" onclick="excuseAllViolations('${escapeHtml(student.email)}', true)">Excuse all</button>
+                        <button class="px-3 py-1 text-sm bg-gray-600 hover:bg-gray-500 rounded" onclick="excuseAllViolations('${escapeHtml(student.email)}', false)">Restore all</button>
+                    </div>
+                    ${settings ? `<details class="mt-3 text-xs text-gray-400"><summary class="cursor-pointer">Rules for this assignment</summary><ul class="list-disc list-inside mt-1">${FocusPolicy.describe(settings).map(l => `<li>${escapeHtml(l)}</li>`).join('')}</ul></details>` : ''}
+                </div>`;
+                // Newest first
+                result.entries.slice().reverse().forEach(entry => {
+                    const violation = entry.violation;
+                    const date = violation.timestamp && violation.timestamp.seconds ? new Date(violation.timestamp.seconds * 1000).toLocaleString() : 'N/A';
                     const typeLabel = typeLabels[violation.violationType] || escapeHtml(violation.violationType || 'Unknown');
                     const slideNum = typeof violation.slideIndex === 'number' ? violation.slideIndex + 1 : 1;
+                    const [statusLabel, boxClass, textClass] = statusStyles[entry.status];
+                    const duration = FocusPolicy.isLeaveType(violation.violationType) && Number.isFinite(Number(violation.durationSec))
+                        ? ` · away ${escapeHtml(String(violation.durationSec))}s` : '';
+                    const button = violation.id
+                        ? `<button class="px-2 py-1 text-xs rounded ${entry.status === 'excused' ? 'bg-gray-600 hover:bg-gray-500' : 'bg-green-700 hover:bg-green-600'}" onclick="toggleViolationExcused('${escapeHtml(student.email)}', '${escapeHtml(violation.id)}', ${entry.status !== 'excused'})">${entry.status === 'excused' ? 'Restore' : 'Excuse'}</button>`
+                        : '';
 
-                    contentHtml += `<div class="bg-red-900/30 border border-red-700 p-4 rounded-lg">
+                    contentHtml += `<div class="${boxClass} border p-4 rounded-lg">
                     <div class="flex justify-between items-center mb-2">
-                        <p class="font-bold text-lg text-red-400">${typeLabel}</p>
+                        <p class="font-bold text-lg ${textClass}">${typeLabel}${duration}</p>
                         <p class="text-sm text-gray-400">${escapeHtml(date)}</p>
                     </div>
-                    <p class="text-gray-300">${escapeHtml(violation.description || 'No description')}</p>
-                    <p class="text-xs text-gray-500 mt-1">Slide: Q${escapeHtml(String(slideNum))}</p>
+                    <div class="flex justify-between items-center">
+                        <div>
+                            <p class="text-sm font-semibold ${textClass}">${escapeHtml(statusLabel)}</p>
+                            <p class="text-xs text-gray-500">${escapeHtml(entry.reason || violation.description || '')} · Q${escapeHtml(String(slideNum))}</p>
+                        </div>
+                        ${button}
+                    </div>
                 </div>`;
                 });
             } else {
@@ -2680,7 +2772,7 @@
             const questionWeights = QuestionWeights.getWeights(assignmentData, numQuestions);
 
             let headers = ["Email", "Last Name", "First Name", "Full Name (Last, First)", "Class", "Average Score %", "Completion %"];
-            if (hasFocusMode) headers.push("Focus Violations");
+            if (hasFocusMode) headers.push("Focus Violations (counted)", "Focus Events (all)", "Focus Points Deducted");
             headers.push("Aura");
             for (let i = 1; i <= numQuestions; i++) { headers.push(`Q${i} Score`); }
 
@@ -2709,7 +2801,9 @@
                     }
                 }
 
-                const averageScore = numQuestions > 0 ? QuestionWeights.weightedAverage(questionScores, questionWeights).toFixed(2) : "0.00";
+                const focusResult = hasFocusMode ? getFocusResult(student) : null;
+                const rawAverage = numQuestions > 0 ? QuestionWeights.weightedAverage(questionScores, questionWeights) : 0;
+                const averageScore = (focusResult ? FocusPolicy.applyPoints(rawAverage, focusResult) : rawAverage).toFixed(2);
                 const completionPercentage = numQuestions > 0 ? ((attemptedQuestions / numQuestions) * 100).toFixed(2) : "0.00";
 
                 let row = [
@@ -2723,7 +2817,7 @@
                 ];
 
                 if (hasFocusMode) {
-                    row.push((student.violations || []).length);
+                    row.push(focusResult.strikes, focusResult.logged, focusResult.pointsOff);
                 }
                 row.push(student.auraAwarded ? student.auraAmount : 0);
 
