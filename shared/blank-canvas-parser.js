@@ -64,6 +64,7 @@
      *   - contains "a" AND contains "b"
      *   - contains "a" OR contains "b"
      *   - contains "a", "b", "c"  (implicit AND)
+     *   - not_contains "a", "b"   (none of these words may appear; also usable inside AND chains)
      *   - is "exact"              (shorthand for equals_str)
      *   - contains "a"            (single condition, falls back)
      * Returns an inlineChecker object or null.
@@ -71,44 +72,45 @@
     function parseMultiCondition(condStr, points, warnings) {
         const s = (condStr || '').trim();
 
-        // AND split
+        // A part is one condition, or a comma list: contains "a", "b"  /  not_contains "a", "b"
+        function parsePart(part) {
+            const list = part.match(/^(contains|not_contains)\s+("[^"]+"(?:\s*,\s*"[^"]+")+)$/i);
+            if (list) {
+                const op = list[1].toLowerCase();
+                const values = [];
+                const re = /"([^"]+)"/g;
+                let m;
+                while ((m = re.exec(list[2])) !== null) values.push(m[1]);
+                return values.map(v => ({ op, value: v, value2: null, tolerance: 0, points }));
+            }
+            const single = parseSingleCondition(part, points);
+            return single ? [single] : null;
+        }
+
+        function parseJoined(logic) {
+            const parts = s.split(new RegExp('\\b' + logic + '\\b', 'i')).map(p => p.trim());
+            const conditions = [];
+            for (const part of parts) {
+                const parsed = parsePart(part);
+                if (!parsed) return null;
+                conditions.push(...parsed);
+            }
+            return conditions.length ? { type: 'multi', logic, conditions, points } : null;
+        }
+
         if (/\bAND\b/i.test(s)) {
-            const parts = s.split(/\bAND\b/i).map(p => p.trim());
-            const conditions = parts.map(p => parseSingleCondition(p, points)).filter(Boolean);
-            if (conditions.length === parts.length && conditions.length > 0) {
-                return { type: 'multi', logic: 'AND', conditions, points };
-            }
+            const r = parseJoined('AND');
+            if (r) return r;
         }
-
-        // OR split
         if (/\bOR\b/i.test(s)) {
-            const parts = s.split(/\bOR\b/i).map(p => p.trim());
-            const conditions = parts.map(p => parseSingleCondition(p, points)).filter(Boolean);
-            if (conditions.length === parts.length && conditions.length > 0) {
-                return { type: 'multi', logic: 'OR', conditions, points };
-            }
+            const r = parseJoined('OR');
+            if (r) return r;
         }
 
-        // Comma-separated contains shorthand: contains "a", "b", "c"
-        const commaContainsMatch = s.match(/^contains\s+"([^"]+)"(?:\s*,\s*"([^"]+)")+$/i);
-        if (commaContainsMatch) {
-            const values = [];
-            const re = /"([^"]+)"/g;
-            let m;
-            while ((m = re.exec(s)) !== null) values.push(m[1]);
-            if (values.length > 1) {
-                return {
-                    type: 'multi',
-                    logic: 'AND',
-                    conditions: values.map(v => ({ op: 'contains', value: v, value2: null, tolerance: 0, points })),
-                    points
-                };
-            }
+        const parts = parsePart(s);
+        if (parts) {
+            return parts.length === 1 ? parts[0] : { type: 'multi', logic: 'AND', conditions: parts, points };
         }
-
-        // Single condition fallback
-        const single = parseSingleCondition(s, points);
-        if (single) return single;
 
         if (warnings) warnings.push(`Unrecognized condition for text question: "${condStr}". Treating as open text.`);
         return null;
@@ -698,4 +700,5 @@
     window.parseCanvasToBlocks = parseCanvasToBlocks;
     window.serializeBlocksToCanvas = serializeBlocksToCanvas;
     window.validateCanvas = validateCanvas;
+    window.parseInlineCheckerCondition = function (str, points) { return parseMultiCondition(str, points, null); };
 })();
