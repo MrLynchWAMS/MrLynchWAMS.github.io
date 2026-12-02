@@ -92,7 +92,8 @@
             const conditions = [];
             for (const part of parts) {
                 const parsed = parsePart(part);
-                if (!parsed) return null;
+                // A comma list means AND; flattening it into an OR would change its meaning
+                if (!parsed || (logic === 'OR' && parsed.length > 1)) return null;
                 conditions.push(...parsed);
             }
             return conditions.length ? { type: 'multi', logic, conditions, points } : null;

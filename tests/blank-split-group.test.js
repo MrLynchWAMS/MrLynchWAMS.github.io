@@ -47,3 +47,10 @@ test('not_contains lists parse, round-trip and exclude wrong words', () => {
     assert.equal(context.window.evaluateInlineChecker(ic, 'It is mitosis.'), true);
     assert.equal(context.window.evaluateInlineChecker(ic, 'mitosis, meiosis'), false);
 });
+
+test('comma lists are rejected inside OR joins', () => {
+    const md = '## Q\n[q: text | contains "mitosis" OR not_contains "meiosis", "osmosis"]';
+    const { blocks, warnings } = parseCanvasToBlocks(md, []);
+    assert.equal(blocks.find(b => b.type === 'question').inlineChecker, null);
+    assert.ok(warnings.length > 0);
+});
