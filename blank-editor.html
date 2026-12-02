@@ -599,6 +599,9 @@
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">contains "a", "b"</td><td class="py-1">Answer must include all words (AND)</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">contains "a" AND contains "b"</td><td class="py-1">Explicit AND</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">contains "a" OR contains "b"</td><td class="py-1">Either word</td></tr>
+                        <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">not_contains "word"</td><td class="py-1">Answer must NOT include this word</td></tr>
+                        <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">not_contains "a", "b"</td><td class="py-1">Answer must include none of these words</td></tr>
+                        <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-green-300">contains "a" AND not_contains "b", "c"</td><td class="py-1">Require the right word and exclude wrong ones (stops "list every vocab word" answers, but allows full sentences)</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">is "exact phrase"</td><td class="py-1">Exact match (case-insensitive)</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">answer == 42</td><td class="py-1">Number equals</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">answer == 42 ±5</td><td class="py-1">Number with tolerance</td></tr>
@@ -636,6 +639,7 @@
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| override:true | maxAttempts:3 | penalty:10</td><td class="py-1">Per-question attempt override (append to any [q: ...] tag). <span class="font-mono">override:true</span> enables the override even when every value is 0 (unlimited attempts, no penalty). Also available: <span class="font-mono">lock:true</span>, <span class="font-mono">retain:false</span>, <span class="font-mono">helpThreshold:N</span></td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| weight:2</td><td class="py-1">How much the question counts toward the overall score (append to any [q: ...] tag). Default is 1; <span class="font-mono">weight:2</span> counts double and <span class="font-mono">weight:0.5</span> counts half. The question itself is still scored out of its points, so leave points at 100 and use weight to make a question matter more or less.</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| maxwords:60 | copycheck:cap | overlap:60</td><td class="py-1">Per-question copy/paste detection for open text questions (append to any [q: text ...] tag). <span class="font-mono">copycheck:</span> <span class="font-mono">flag</span> (record only), <span class="font-mono">cap</span> (cap score), <span class="font-mono">reject</span> (ask student to reword) or <span class="font-mono">off</span> (allow copying/pasting). <span class="font-mono">overlap:N</span> is the % copied from the passage; <span class="font-mono">maxwords:N</span> limits answer length. Anything omitted uses the assignment-wide setting.</td></tr>
+                        <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: text | contains "a" AND not_contains "b", "c" | 100pts]</td><td class="py-1">Right word required, wrong words excluded</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: number | answer==5 ±0.1 | 100pts]</td><td class="py-1">Number with tolerance</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: text | contains "a" AND contains "b" | 100pts]</td><td class="py-1">Both words required</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: text | contains "a" OR contains "b" | 100pts]</td><td class="py-1">Either word sufficient</td></tr>
@@ -679,6 +683,7 @@ FORMAT RULES:
    - [q: text | contains "word" | 100pts]
    - [q: text | contains "a" AND contains "b" | 100pts] (both words required)
    - [q: text | contains "a" OR contains "b" | 100pts] (either word sufficient)
+   - [q: text | contains "a" AND not_contains "b", "c" | 100pts] (require "a"; none of the listed wrong words may appear)
    - [q: text | is "exact answer" | 100pts] (exact match)
 
    Optional copy/paste detection for [q: text] questions (append, separated by |):
@@ -1824,7 +1829,7 @@ Reading level: [GRADE LEVEL]</p>
                 const ic = block.inlineChecker;
                 const icStr = ic ? serializeInlineChecker(ic) : '';
                 html += `<div>
-                    <label class="text-xs text-gray-400 block mb-1">Quick Inline Checker <span class="text-gray-500">(e.g. answer==36, contains "ATP", between 30 and 40)</span></label>
+                    <label class="text-xs text-gray-400 block mb-1">Quick Inline Checker <span class="text-gray-500">(e.g. answer==36, contains "ATP" AND not_contains "ADP", between 30 and 40)</span></label>
                     <div class="flex gap-2">
                         <input type="text" id="inline-checker-${block.id}" value="${escapeHtml(icStr)}"
                             placeholder="Leave blank to use Checker Widget below"
@@ -2143,63 +2148,7 @@ Reading level: [GRADE LEVEL]</p>
         function parseInlineCheckerString(str) {
             str = (str || '').trim();
             if (!str) return null;
-            const pts = 100;
-
-            function parseSingleCondition(condStr) {
-                const s = (condStr || '').trim();
-                const isMatch = s.match(/^is\s+"([^"]+)"$/i);
-                if (isMatch) return { op: 'equals_str', value: isMatch[1], value2: null, tolerance: 0, points: pts };
-                const containsMatch = s.match(/^contains\s+"([^"]+)"$/i);
-                if (containsMatch) return { op: 'contains', value: containsMatch[1], value2: null, tolerance: 0, points: pts };
-                const notContainsMatch = s.match(/^not_contains\s+"([^"]+)"$/i);
-                if (notContainsMatch) return { op: 'not_contains', value: notContainsMatch[1], value2: null, tolerance: 0, points: pts };
-                const eqMatch = s.match(/^answer\s*==\s*([\d.]+)(?:\s*±\s*([\d.]+))?$/i);
-                if (eqMatch) return { op: '==', value: parseFloat(eqMatch[1]), value2: null, tolerance: eqMatch[2] ? parseFloat(eqMatch[2]) : 0, points: pts };
-                const neqMatch = s.match(/^answer\s*!=\s*([\d.]+)$/i);
-                if (neqMatch) return { op: '!=', value: parseFloat(neqMatch[1]), value2: null, tolerance: 0, points: pts };
-                const gtMatch = s.match(/^answer\s*>\s*([\d.]+)$/i);
-                if (gtMatch) return { op: '>', value: parseFloat(gtMatch[1]), value2: null, tolerance: 0, points: pts };
-                const ltMatch = s.match(/^answer\s*<\s*([\d.]+)$/i);
-                if (ltMatch) return { op: '<', value: parseFloat(ltMatch[1]), value2: null, tolerance: 0, points: pts };
-                const betweenMatch = s.match(/^(?:answer\s+)?between\s+([\d.]+)\s+and\s+([\d.]+)$/i);
-                if (betweenMatch) return { op: 'between', value: parseFloat(betweenMatch[1]), value2: parseFloat(betweenMatch[2]), tolerance: 0, points: pts };
-                return null;
-            }
-
-            if (/\bAND\b/i.test(str)) {
-                const parts = str.split(/\bAND\b/i).map(p => p.trim());
-                const conditions = parts.map(parseSingleCondition).filter(Boolean);
-                if (conditions.length === parts.length && conditions.length > 0) {
-                    return { type: 'multi', logic: 'AND', conditions, points: pts };
-                }
-                return null;
-            }
-
-            if (/\bOR\b/i.test(str)) {
-                const parts = str.split(/\bOR\b/i).map(p => p.trim());
-                const conditions = parts.map(parseSingleCondition).filter(Boolean);
-                if (conditions.length === parts.length && conditions.length > 0) {
-                    return { type: 'multi', logic: 'OR', conditions, points: pts };
-                }
-                return null;
-            }
-
-            if (/^contains\s+"([^"]+)"(?:\s*,\s*"([^"]+)")+$/i.test(str)) {
-                const values = [];
-                const re = /"([^"]+)"/g;
-                let m;
-                while ((m = re.exec(str)) !== null) values.push(m[1]);
-                if (values.length > 1) {
-                    return {
-                        type: 'multi',
-                        logic: 'AND',
-                        conditions: values.map(v => ({ op: 'contains', value: v, value2: null, tolerance: 0, points: pts })),
-                        points: pts
-                    };
-                }
-            }
-
-            return parseSingleCondition(str);
+            return window.parseInlineCheckerCondition(str, 100);
         }
 
         function formatInlineCheckerCondition(ic) {

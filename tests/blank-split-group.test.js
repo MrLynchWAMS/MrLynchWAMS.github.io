@@ -37,3 +37,13 @@ test('unclosed :::split warns and closes at end', () => {
     assert.equal(warnings.length, 1);
     assert.ok(blocks.every(b => b.splitGroup));
 });
+
+test('not_contains lists parse, round-trip and exclude wrong words', () => {
+    const md = '## Q\n[q: text | contains "mitosis" AND not_contains "meiosis", "osmosis"]';
+    const { blocks } = parseCanvasToBlocks(md, []);
+    const ic = blocks.find(b => b.type === 'question').inlineChecker;
+    assert.equal(ic.conditions.length, 3);
+    assert.ok(serializeBlocksToCanvas(blocks).includes('contains "mitosis" AND not_contains "meiosis" AND not_contains "osmosis"'));
+    assert.equal(context.window.evaluateInlineChecker(ic, 'It is mitosis.'), true);
+    assert.equal(context.window.evaluateInlineChecker(ic, 'mitosis, meiosis'), false);
+});
