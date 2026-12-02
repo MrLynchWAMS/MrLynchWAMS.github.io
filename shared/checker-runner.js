@@ -71,7 +71,8 @@ function evaluateInlineChecker(ic, studentAnswer, context) {
   context = context || {};
 
   if (ic.type === 'multi') {
-    const results = ic.conditions.map(c => evaluateSingleCondition(c, studentAnswer, context));
+    // Conditions may themselves be groups (parenthesised sub-expressions)
+    const results = ic.conditions.map(c => evaluateInlineChecker(c, studentAnswer, context));
     return ic.logic === 'AND' ? results.every(Boolean) : results.some(Boolean);
   }
 
@@ -79,7 +80,18 @@ function evaluateInlineChecker(ic, studentAnswer, context) {
 }
 window.evaluateInlineChecker = evaluateInlineChecker;
 
+// Flattens an inlineChecker tree into its individual conditions (for per-condition test breakdowns).
+function inlineCheckerLeaves(ic) {
+  if (!ic) return [];
+  if (ic.type === 'multi') return ic.conditions.reduce((all, c) => all.concat(inlineCheckerLeaves(c)), []);
+  return [ic];
+}
+window.inlineCheckerLeaves = inlineCheckerLeaves;
+
 function buildInlineConditionExpr(c) {
+  if (c.type === 'multi' && Array.isArray(c.conditions) && c.conditions.length > 0) {
+    return `(${c.conditions.map(buildInlineConditionExpr).join(c.logic === 'AND' ? ' && ' : ' || ')})`;
+  }
   const val = c.value;
   const tol = c.tolerance || 0;
   const safeStr = JSON.stringify(String(val == null ? '' : val).toLowerCase().trim());
@@ -115,14 +127,7 @@ function generateInlineCheckerCode(ic) {
   if (!ic) return null;
   const pts = (typeof ic.points === 'number' && ic.points > 0) ? ic.points : 100;
 
-  let conditionExpr;
-  if (ic.type === 'multi' && Array.isArray(ic.conditions) && ic.conditions.length > 0) {
-    const subExprs = ic.conditions.map(c => buildInlineConditionExpr(c));
-    const join = ic.logic === 'AND' ? ' && ' : ' || ';
-    conditionExpr = `(${subExprs.join(join)})`;
-  } else {
-    conditionExpr = buildInlineConditionExpr(ic);
-  }
+  const conditionExpr = buildInlineConditionExpr(ic);
 
   return (
     `function checkAnswer(studentAnswer) {\n` +

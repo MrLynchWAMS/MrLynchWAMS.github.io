@@ -1487,6 +1487,18 @@
                 });
             }
 
+            // Matches the student view and the editor: a quick inline checker takes precedence over grader code.
+            if (dataToUse.type === 'blank' && questionBlock?.inlineChecker) {
+                try {
+                    const matched = evaluateInlineChecker(questionBlock.inlineChecker, submission.answer);
+                    const pts = questionBlock.inlineChecker.points || questionBlock.points || 100;
+                    return matched ? pts : 0;
+                } catch (e) {
+                    console.error(`Error evaluating inlineChecker for Q${slideIndex + 1}:`, e);
+                    return 0;
+                }
+            }
+
             if (!funcString) {
                 if (dataToUse.type === 'video') {
                     const videoQuestion = dataToUse.videoQuestions?.[slideIndex];
@@ -1507,16 +1519,6 @@
                             if (!correctSet.has(answer)) return 0;
                         }
                         return 100;
-                    }
-                }
-                if (dataToUse.type === 'blank' && questionBlock?.inlineChecker) {
-                    try {
-                        const matched = evaluateInlineChecker(questionBlock.inlineChecker, submission.answer);
-                        const pts = questionBlock.inlineChecker.points || questionBlock.points || 100;
-                        return matched ? pts : 0;
-                    } catch (e) {
-                        console.error(`Error evaluating inlineChecker for Q${slideIndex + 1}:`, e);
-                        return 0;
                     }
                 }
                 return 0;

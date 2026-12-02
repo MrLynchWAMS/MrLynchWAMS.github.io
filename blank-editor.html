@@ -608,6 +608,7 @@
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">answer &gt; 10</td><td class="py-1">Number greater than</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">answer &lt; 100</td><td class="py-1">Number less than</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">answer between 30 and 40</td><td class="py-1">Number range</td></tr>
+                        <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-green-300">contains "a" OR (contains "b" AND contains "c")</td><td class="py-1">Parentheses group conditions. AND is evaluated before OR, so use ( ) whenever you mix them</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-green-300">answer &gt; 10 and answer &lt; 20</td><td class="py-1">Combine logic (case-insensitive AND/OR)</td></tr>
                     </tbody>
                 </table>
@@ -639,6 +640,7 @@
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| override:true | maxAttempts:3 | penalty:10</td><td class="py-1">Per-question attempt override (append to any [q: ...] tag). <span class="font-mono">override:true</span> enables the override even when every value is 0 (unlimited attempts, no penalty). Also available: <span class="font-mono">lock:true</span>, <span class="font-mono">retain:false</span>, <span class="font-mono">helpThreshold:N</span></td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| weight:2</td><td class="py-1">How much the question counts toward the overall score (append to any [q: ...] tag). Default is 1; <span class="font-mono">weight:2</span> counts double and <span class="font-mono">weight:0.5</span> counts half. The question itself is still scored out of its points, so leave points at 100 and use weight to make a question matter more or less.</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| maxwords:60 | copycheck:cap | overlap:60</td><td class="py-1">Per-question copy/paste detection for open text questions (append to any [q: text ...] tag). <span class="font-mono">copycheck:</span> <span class="font-mono">flag</span> (record only), <span class="font-mono">cap</span> (cap score), <span class="font-mono">reject</span> (ask student to reword) or <span class="font-mono">off</span> (allow copying/pasting). <span class="font-mono">overlap:N</span> is the % copied from the passage; <span class="font-mono">maxwords:N</span> limits answer length. Anything omitted uses the assignment-wide setting.</td></tr>
+                        <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: text | contains "a" OR (contains "b" AND contains "c") | 100pts]</td><td class="py-1">Either "a", or both "b" and "c"</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: text | contains "a" AND not_contains "b", "c" | 100pts]</td><td class="py-1">Right word required, wrong words excluded</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: number | answer==5 ±0.1 | 100pts]</td><td class="py-1">Number with tolerance</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: text | contains "a" AND contains "b" | 100pts]</td><td class="py-1">Both words required</td></tr>
@@ -684,6 +686,7 @@ FORMAT RULES:
    - [q: text | contains "a" AND contains "b" | 100pts] (both words required)
    - [q: text | contains "a" OR contains "b" | 100pts] (either word sufficient)
    - [q: text | contains "a" AND not_contains "b", "c" | 100pts] (require "a"; none of the listed wrong words may appear)
+   - [q: text | contains "a" OR (contains "b" AND contains "c") | 100pts] (parentheses group conditions; AND is evaluated before OR, so always use parentheses when mixing them)
    - [q: text | is "exact answer" | 100pts] (exact match)
 
    Optional copy/paste detection for [q: text] questions (append, separated by |):
@@ -1828,15 +1831,32 @@ Reading level: [GRADE LEVEL]</p>
             } else {
                 const ic = block.inlineChecker;
                 const icStr = ic ? serializeInlineChecker(ic) : '';
+                const storedGrader = checkerFunctions[block.id];
+                const hasGraderCode = storedGrader && (typeof storedGrader === 'object' ? storedGrader.code : storedGrader);
                 html += `<div>
-                    <label class="text-xs text-gray-400 block mb-1">Quick Inline Checker <span class="text-gray-500">(e.g. answer==36, contains "ATP" AND not_contains "ADP", between 30 and 40)</span></label>
+                    <label class="text-xs text-gray-400 block mb-1">Quick Inline Checker <span class="text-gray-500">(e.g. answer==36, contains "ATP" AND not_contains "ADP", contains "a" OR (contains "b" AND contains "c"))</span></label>
                     <div class="flex gap-2">
                         <input type="text" id="inline-checker-${block.id}" value="${escapeHtml(icStr)}"
-                            placeholder="Leave blank to use Checker Widget below"
+                            placeholder="Leave blank to use the grader below"
+                            onkeydown="if (event.key === 'Enter') { event.preventDefault(); applyInlineChecker('${block.id}'); }"
                             class="flex-1 p-2 bg-gray-700 border border-gray-600 rounded text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
                         <button onclick="applyInlineChecker('${block.id}')" class="bg-blue-700 hover:bg-blue-600 text-white text-xs px-3 py-1 rounded">Apply</button>
                     </div>
-                    ${ic ? `<p class="text-xs text-green-400 mt-1">✓ Inline checker active: ${escapeHtml(serializeInlineChecker(ic))} — <button onclick="clearInlineChecker('${block.id}')" class="underline">clear</button></p>` : ''}
+                    <p class="text-[11px] text-gray-500 mt-1">AND, OR and ( ) work; AND is evaluated before OR. <span class="font-mono">not_contains "a", "b"</span> means none of them may appear.</p>
+                    ${ic ? `<p class="text-xs text-green-400 mt-1">✓ Inline checker active — <button onclick="clearInlineChecker('${block.id}')" class="underline">clear</button></p>` : ''}
+                    ${ic && hasGraderCode ? `<p class="text-xs text-amber-400 mt-1">⚠ Grader code is also stored for this question, but it is ignored (and not saved) while the inline checker is active.</p>` : ''}
+                    <div class="flex items-center gap-2 mt-2">
+                        <input type="text" id="inline-test-input-${block.id}" placeholder="Quick test: type a sample answer…"
+                            onkeydown="if (event.key === 'Enter') { event.preventDefault(); testInlineChecker('${block.id}'); }"
+                            class="flex-1 p-1 bg-gray-700 border border-gray-600 rounded text-sm">
+                        <button onclick="testInlineChecker('${block.id}')" class="bg-indigo-600 hover:bg-indigo-700 text-white text-xs px-3 py-1 rounded">Run</button>
+                    </div>
+                    <div id="inline-test-result-${block.id}" class="text-sm mt-1"></div>
+                    <details class="mt-2" ontoggle="if (this.open) refreshInlineCheckerCode('${block.id}')">
+                        <summary class="text-xs text-gray-500 hover:text-gray-300 cursor-pointer">View generated code</summary>
+                        <pre id="inline-code-${block.id}" class="text-xs bg-gray-900 p-2 rounded mt-1 overflow-x-auto max-h-40"></pre>
+                        <button onclick="convertInlineToGrader('${block.id}')" class="mt-1 bg-gray-700 hover:bg-gray-600 text-white text-xs px-3 py-1 rounded">Convert to grader code (to edit further)</button>
+                    </details>
                 </div>`;
             }
 
@@ -1981,6 +2001,7 @@ Reading level: [GRADE LEVEL]</p>
     <div class="mb-2">
         <a href="#" onclick="event.preventDefault(); document.getElementById('q-block-${block.id}').scrollIntoView({behavior:'smooth',block:'nearest'})" class="text-xs text-gray-500 hover:text-gray-300">↑ Back to question</a>
     </div>
+    ${!['choice', 'multiselect'].includes(block.questionType) && block.inlineChecker ? `<div class="mb-2 p-2 text-xs rounded border border-amber-600 bg-amber-900/30 text-amber-300">⚠ A Quick Inline Checker is active for this question and takes precedence. This grader is not used (and its code is not saved) until you clear the inline checker. <button onclick="clearInlineChecker('${block.id}')" class="underline">Clear it now</button></div>` : ''}
     ${['choice', 'multiselect'].includes(block.questionType) ? `<div class="choice-grader-host-${block.id}"></div>` : ''}
     <div class="checker-widget-host-${block.id}"></div>
 </div>`;
@@ -2137,31 +2158,11 @@ Reading level: [GRADE LEVEL]</p>
         }
 
         function serializeInlineChecker(ic) {
-            if (!ic) return '';
-            if (ic.type === 'multi') {
-                const parts = ic.conditions.map(formatInlineCheckerCondition);
-                return parts.join(` ${ic.logic} `);
-            }
-            return formatInlineCheckerCondition(ic);
+            return window.formatInlineChecker(ic);
         }
 
         function parseInlineCheckerString(str) {
-            str = (str || '').trim();
-            if (!str) return null;
-            return window.parseInlineCheckerCondition(str, 100);
-        }
-
-        function formatInlineCheckerCondition(ic) {
-            if (!ic) return '';
-            if (ic.op === '==') return `answer==${ic.value}${ic.tolerance ? ` ±${ic.tolerance}` : ''}`;
-            if (ic.op === '!=') return `answer!=${ic.value}`;
-            if (ic.op === '>') return `answer>${ic.value}`;
-            if (ic.op === '<') return `answer<${ic.value}`;
-            if (ic.op === 'between') return `answer between ${ic.value} and ${ic.value2}`;
-            if (ic.op === 'contains') return `contains "${ic.value}"`;
-            if (ic.op === 'not_contains') return `not_contains "${ic.value}"`;
-            if (ic.op === 'equals_str') return `is "${ic.value}"`;
-            return '';
+            return window.parseInlineCheckerCondition((str || '').trim(), 100);
         }
 
         function applyInlineChecker(blockId) {
@@ -2173,16 +2174,69 @@ Reading level: [GRADE LEVEL]</p>
             if (!str) {
                 block.inlineChecker = null;
             } else {
-                const ic = parseInlineCheckerString(str);
-                if (ic) {
-                    ic.points = block.points || 100;
-                    block.inlineChecker = ic;
+                const parsed = window.parseInlineCheckerExpression(str, block.points || 100);
+                if (parsed.node) {
+                    parsed.node.points = block.points || 100;
+                    block.inlineChecker = parsed.node;
                 } else {
-                    showToast("Could not parse inline checker. Check the format.", { color: 'red' });
+                    showToast(`Could not parse inline checker: ${parsed.error}.`, { color: 'red', duration: 5000 });
                     return;
                 }
             }
             renderBlocks();
+        }
+
+        function readInlineCheckerInput(blockId) {
+            const block = blocks.find(b => b.id === blockId);
+            const str = (document.getElementById(`inline-checker-${blockId}`)?.value || '').trim();
+            if (!block || !str) return { error: 'Type a checker expression first.' };
+            const parsed = window.parseInlineCheckerExpression(str, block.points || 100);
+            if (!parsed.node) return { error: `Could not parse: ${parsed.error}.` };
+            parsed.node.points = block.points || 100;
+            return { ic: parsed.node, block };
+        }
+
+        // Scores a sample answer against whatever is currently typed (no need to Apply first).
+        function testInlineChecker(blockId) {
+            const out = document.getElementById(`inline-test-result-${blockId}`);
+            if (!out) return;
+            const { ic, block, error } = readInlineCheckerInput(blockId);
+            if (error) { out.innerHTML = `<span class="text-red-400">${escapeHtml(error)}</span>`; return; }
+            const answer = document.getElementById(`inline-test-input-${blockId}`)?.value ?? '';
+            const pass = window.evaluateInlineChecker(ic, answer, {});
+            const pts = ic.points || block.points || 100;
+            const leaves = window.inlineCheckerLeaves(ic);
+            const breakdown = leaves.length > 1
+                ? '<div class="mt-1 text-xs text-gray-400">' + leaves.map(l => {
+                    const ok = window.evaluateInlineChecker(l, answer, {});
+                    return `<span class="${ok ? 'text-green-400' : 'text-red-400'}">${ok ? '✓' : '✗'}</span> ${escapeHtml(window.formatInlineChecker(l))}`;
+                }).join('<br>') + '</div>'
+                : '';
+            out.innerHTML = `<span class="font-semibold ${pass ? 'text-green-400' : 'text-red-400'}">Score: ${pass ? pts : 0} / ${pts}</span>${breakdown}`;
+        }
+
+        function refreshInlineCheckerCode(blockId) {
+            const pre = document.getElementById(`inline-code-${blockId}`);
+            if (!pre) return;
+            const { ic, error } = readInlineCheckerInput(blockId);
+            pre.textContent = ic ? window.generateInlineCheckerCode(ic) : `// ${error}`;
+        }
+
+        // Moves the quick checker into the grader as editable Advanced code. The inline checker is then cleared,
+        // because while it is set it takes precedence and the grader is ignored.
+        function convertInlineToGrader(blockId) {
+            const { ic, block, error } = readInlineCheckerInput(blockId);
+            if (error) { showToast(error, { color: 'red' }); return; }
+            const existing = checkerFunctions[blockId];
+            const hasExisting = existing && (typeof existing === 'object' ? existing.code : existing);
+            if (hasExisting && !confirm('This replaces the grader code currently stored for this question. Continue?')) return;
+            checkerFunctions[blockId] = { code: window.generateInlineCheckerCode(ic), mode: 'advanced', simpleConfig: null };
+            delete checkerWidgets[blockId];
+            delete checkerWidgetContainers[blockId];
+            block.inlineChecker = null;
+            renderBlocks();
+            toggleCheckerPanel(blockId);
+            showToast('Converted. The grader below now holds this checker as editable code.', { color: 'green' });
         }
 
         function clearInlineChecker(blockId) {
@@ -2851,32 +2905,6 @@ Reading level: [GRADE LEVEL]</p>
             toast.textContent = message;
             document.getElementById('toast-wrapper').appendChild(toast);
             setTimeout(() => toast.remove(), options.duration || 3000);
-        }
-
-        function serializeInlineChecker(ic) {
-            if (!ic) return '';
-            if (ic.type === 'multi') {
-                const parts = ic.conditions.map(formatInlineCheckerCondition);
-                return parts.join(` ${ic.logic} `);
-            }
-            return formatInlineCheckerCondition(ic);
-        }
-
-        function generateInlineCheckerCode(ic) {
-            if (!ic) return '';
-            const pts = ic.points || 100;
-            if (ic.type === 'multi') {
-                const condChecks = ic.conditions.map(c => {
-                    if (c.op === 'contains') return `answer.toLowerCase().includes(${JSON.stringify(String(c.value || '').toLowerCase())})`;
-                    if (c.op === 'not_contains') return `!answer.toLowerCase().includes(${JSON.stringify(String(c.value || '').toLowerCase())})`;
-                    if (c.op === 'equals_str') return `answer.toLowerCase().trim() === ${JSON.stringify(String(c.value || '').toLowerCase())}`;
-                    return 'false';
-                });
-                const joinOp = ic.logic === 'OR' ? ' || ' : ' && ';
-                const check = condChecks.join(joinOp);
-                return `function checkAnswer(studentAnswer) {\n    const answer = String(studentAnswer ?? '');\n    return (${check}) ? ${pts} : 0;\n}`;
-            }
-            return `function checkAnswer(studentAnswer) {\n    const answer = String(studentAnswer ?? '').trim();\n    ${ic.op === 'contains' ? `return answer.toLowerCase().includes(${JSON.stringify(String(ic.value || '').toLowerCase())}) ? ${pts} : 0;` : ''}\n    ${ic.op === 'not_contains' ? `return !answer.toLowerCase().includes(${JSON.stringify(String(ic.value || '').toLowerCase())}) ? ${pts} : 0;` : ''}\n    ${ic.op === 'equals_str' ? `return answer.toLowerCase() === ${JSON.stringify(String(ic.value || '').toLowerCase())} ? ${pts} : 0;` : ''}\n    ${ic.op === '==' ? `return Math.abs(Number(answer) - ${ic.value}) <= ${(ic.tolerance || 0)} ? ${pts} : 0;` : ''}\n    ${ic.op === '!=' ? `return Number(answer) !== ${ic.value} ? ${pts} : 0;` : ''}\n    ${ic.op === '>' ? `return Number(answer) > ${ic.value} ? ${pts} : 0;` : ''}\n    ${ic.op === '<' ? `return Number(answer) < ${ic.value} ? ${pts} : 0;` : ''}\n    ${ic.op === 'between' ? `return Number(answer) >= ${ic.value} && Number(answer) <= ${ic.value2} ? ${pts} : 0;` : ''}\n}`;
         }
 
         function getCheckerCode(blockId) {
