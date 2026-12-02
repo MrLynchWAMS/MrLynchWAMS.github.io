@@ -123,54 +123,10 @@
         }
     }
 
+    // Delegates to shared/checker-runner.js so every page scores inline checkers identically.
     function evaluateInlineChecker(studentAnswer, checker) {
         if (!checker) return 0;
-
-        // Multi-condition support (from canvas AND/OR syntax)
-        if (checker.type === 'multi') {
-            const results = checker.conditions.map(c => {
-                const s = String(studentAnswer || '').toLowerCase().trim();
-                const cNum = parseFloat(studentAnswer);
-                const cVal = parseFloat(c.value);
-                const cVal2 = parseFloat(c.value2);
-                const cTol = parseFloat(c.tolerance || 0);
-                const cStr = String(c.value || '').toLowerCase();
-
-                if (c.op === 'contains') return s.includes(cStr);
-                if (c.op === 'not_contains') return !s.includes(cStr);
-                if (c.op === 'equals_str') return s === cStr;
-                if (c.op === '==') return Math.abs(cNum - cVal) <= cTol;
-                if (c.op === '!=') return Math.abs(cNum - cVal) > cTol;
-                if (c.op === '>') return cNum > cVal;
-                if (c.op === '<') return cNum < cVal;
-                if (c.op === 'between') return cNum >= cVal && cNum <= cVal2;
-                return false;
-            });
-            const pass = checker.logic === 'AND' ? results.every(Boolean) : results.some(Boolean);
-            return pass ? (checker.points || 100) : 0;
-        }
-
-        const { op, value, value2, tolerance, points } = checker;
-        const studentNum = parseFloat(studentAnswer);
-        const checkNum = parseFloat(value);
-        const checkNum2 = parseFloat(value2);
-        const tol = parseFloat(tolerance || 0);
-
-        let pass = false;
-        const s = String(studentAnswer || '').toLowerCase().trim();
-        const v = String(value || '').toLowerCase().trim();
-
-        switch (op) {
-            case 'contains': pass = s.includes(v); break;
-            case 'not_contains': pass = !s.includes(v); break;
-            case 'equals_str': pass = s === v; break;
-            case '==': pass = Math.abs(studentNum - checkNum) <= tol; break;
-            case '!=': pass = Math.abs(studentNum - checkNum) > tol; break;
-            case '>': pass = studentNum > checkNum; break;
-            case '<': pass = studentNum < checkNum; break;
-            case 'between': pass = studentNum >= checkNum && studentNum <= checkNum2; break;
-        }
-        return pass ? (points || 100) : 0;
+        return window.evaluateInlineChecker(checker, studentAnswer, {}) ? (checker.points || 100) : 0;
     }
 
     /**

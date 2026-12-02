@@ -1,3 +1,5 @@
+// Blank assignments: Quick Inline Checker and Canvas conditions now support parentheses and nesting, e.g. `contains "a" OR (contains "b" AND contains "c")` (AND binds tighter than OR; `not_contains "a", "b"` excludes several words). The inline checker gained a Quick Test box, a generated-code view and "Convert to grader code". An active inline checker is now clearly flagged as taking precedence over the grader, and the dashboard regrade follows the same precedence as the student view.
+
 // Focus Mode redesign: configurable per-assignment focusSettings (presets, right-click/drag/shortcut modes, brief-absence forgiveness, free strikes, point deduction, Aura penalty, optional lock), teacher excuse/restore on the dashboard, adjustFocusAura callable, and tightened focusViolations rules. Legacy assignments keep their old behavior.
 
 // Blank assignments: added opt-in "Add Passage + Questions" split view. Blocks sharing a `splitGroup` render with the passage/image on the left and questions on the right, scrolling independently (stacked on narrow screens). Canvas syntax: `:::split` ... `:::end`. Existing assignments are unchanged.

@@ -41,17 +41,17 @@
         if (notContainsMatch) return { op: 'not_contains', value: notContainsMatch[1], value2: null, tolerance: 0, points };
         
         // Numeric conditions (supports optional 'answer ' prefix)
-        const tolMatch = s.match(/^(?:answer\s*==\s*)?([\d.]+)\s*±\s*([\d.]+)$/i);
+        const tolMatch = s.match(/^(?:answer\s*==\s*)?(-?[\d.]+)\s*±\s*(-?[\d.]+)$/i);
         if (tolMatch) return { op: '==', value: parseFloat(tolMatch[1]), value2: null, tolerance: parseFloat(tolMatch[2]), points };
-        const eqMatch = s.match(/^(?:answer\s*==\s*)?([\d.]+)$/i);
+        const eqMatch = s.match(/^(?:answer\s*==\s*)?(-?[\d.]+)$/i);
         if (eqMatch) return { op: '==', value: parseFloat(eqMatch[1]), value2: null, tolerance: 0, points };
-        const neqMatch = s.match(/^(?:answer\s*!=\s*)?([\d.]+)$/i);
+        const neqMatch = s.match(/^(?:answer\s*!=\s*)?(-?[\d.]+)$/i);
         if (neqMatch) return { op: '!=', value: parseFloat(neqMatch[1]), value2: null, tolerance: 0, points };
-        const gtMatch = s.match(/^(?:answer\s*>\s*)?([\d.]+)$/i);
+        const gtMatch = s.match(/^(?:answer\s*>\s*)?(-?[\d.]+)$/i);
         if (gtMatch) return { op: '>', value: parseFloat(gtMatch[1]), value2: null, tolerance: 0, points };
-        const ltMatch = s.match(/^(?:answer\s*<\s*)?([\d.]+)$/i);
+        const ltMatch = s.match(/^(?:answer\s*<\s*)?(-?[\d.]+)$/i);
         if (ltMatch) return { op: '<', value: parseFloat(ltMatch[1]), value2: null, tolerance: 0, points };
-        const btwMatch = s.match(/^(?:answer\s+)?between\s+([\d.]+)\s+and\s+([\d.]+)$/i);
+        const btwMatch = s.match(/^(?:answer\s+)?between\s+(-?[\d.]+)\s+and\s+(-?[\d.]+)$/i);
         if (btwMatch) return { op: 'between', value: parseFloat(btwMatch[1]), value2: parseFloat(btwMatch[2]), tolerance: 0, points };
 
         return null;
@@ -59,62 +59,134 @@
 
     /**
      * parseMultiCondition(condStr, points, warnings)
-     * Parses a possibly multi-condition string for text questions.
-     * Supports:
-     *   - contains "a" AND contains "b"
-     *   - contains "a" OR contains "b"
-     *   - contains "a", "b", "c"  (implicit AND)
-     *   - not_contains "a", "b"   (none of these words may appear; also usable inside AND chains)
-     *   - is "exact"              (shorthand for equals_str)
-     *   - contains "a"            (single condition, falls back)
-     * Returns an inlineChecker object or null.
+     * Parses a condition expression for text/number questions into an inlineChecker object.
+     * Grammar (AND binds tighter than OR; parentheses group):
+     *   expr   := term (OR term)*
+     *   term   := factor (AND factor)*
+     *   factor := "(" expr ")" | condition
+     * Conditions: contains "a" | not_contains "a" | is "a" | answer==5 ±1 | answer>5 | answer between 1 and 5
+     * A comma list is shorthand for AND: contains "a", "b"  /  not_contains "a", "b"
+     * Examples:
+     *   contains "a" AND not_contains "b", "c"
+     *   contains "a" OR (contains "b" AND contains "c")
+     * Returns { type:'multi', logic, conditions:[...] } (conditions may nest), a single condition, or null.
      */
-    function parseMultiCondition(condStr, points, warnings) {
-        const s = (condStr || '').trim();
+    function tokenizeCondition(s) {
+        const tokens = [];
+        let buf = '';
+        let inQuote = false;
+        const flush = () => {
+            const v = buf.trim();
+            if (v) tokens.push({ t: 'cond', v });
+            buf = '';
+        };
+        for (let i = 0; i < s.length; i++) {
+            const ch = s[i];
+            if (ch === '"') { inQuote = !inQuote; buf += ch; continue; }
+            if (inQuote) { buf += ch; continue; }
+            if (ch === '(' || ch === ')') { flush(); tokens.push({ t: ch }); continue; }
+            const kw = s.slice(i).match(/^(AND|OR)(?=[\s(]|$)/i);
+            if (kw && (i === 0 || /[\s)]/.test(s[i - 1]))) {
+                // "between 1 and 5" owns its own "and"
+                if (kw[1].toUpperCase() === 'AND' && /(?:^|\s)between\s+-?[\d.]+\s*$/i.test(buf)) {
+                    buf += ch;
+                    continue;
+                }
+                flush();
+                tokens.push({ t: kw[1].toUpperCase() });
+                i += kw[1].length - 1;
+                continue;
+            }
+            buf += ch;
+        }
+        flush();
+        return { tokens, unbalancedQuote: inQuote };
+    }
 
-        // A part is one condition, or a comma list: contains "a", "b"  /  not_contains "a", "b"
-        function parsePart(part) {
-            const list = part.match(/^(contains|not_contains)\s+("[^"]+"(?:\s*,\s*"[^"]+")+)$/i);
+    function makeGroup(logic, children, points) {
+        const flat = [];
+        children.forEach(c => {
+            if (c.type === 'multi' && c.logic === logic) flat.push(...c.conditions);
+            else flat.push(c);
+        });
+        return flat.length === 1 ? flat[0] : { type: 'multi', logic, conditions: flat, points };
+    }
+
+    function parseConditionExpression(str, points) {
+        const { tokens, unbalancedQuote } = tokenizeCondition(str);
+        if (unbalancedQuote) return { error: 'missing closing quote' };
+        if (!tokens.length) return { error: 'empty condition' };
+        let pos = 0;
+        const peek = () => tokens[pos];
+
+        function parseLeaf(text) {
+            const list = text.match(/^(contains|not_contains)\s+("[^"]+"(?:\s*,\s*"[^"]+")+)$/i);
             if (list) {
                 const op = list[1].toLowerCase();
                 const values = [];
                 const re = /"([^"]+)"/g;
                 let m;
                 while ((m = re.exec(list[2])) !== null) values.push(m[1]);
-                return values.map(v => ({ op, value: v, value2: null, tolerance: 0, points }));
+                return makeGroup('AND', values.map(v => ({ op, value: v, value2: null, tolerance: 0, points })), points);
             }
-            const single = parseSingleCondition(part, points);
-            return single ? [single] : null;
+            return parseSingleCondition(text, points);
         }
 
-        function parseJoined(logic) {
-            const parts = s.split(new RegExp('\\b' + logic + '\\b', 'i')).map(p => p.trim());
-            const conditions = [];
-            for (const part of parts) {
-                const parsed = parsePart(part);
-                // A comma list means AND; flattening it into an OR would change its meaning
-                if (!parsed || (logic === 'OR' && parsed.length > 1)) return null;
-                conditions.push(...parsed);
+        function parseFactor() {
+            const tok = peek();
+            if (!tok) throw new Error('expression ends unexpectedly');
+            if (tok.t === '(') {
+                pos++;
+                const inner = parseOr();
+                if (!peek() || peek().t !== ')') throw new Error('missing closing parenthesis');
+                pos++;
+                return inner;
             }
-            return conditions.length ? { type: 'multi', logic, conditions, points } : null;
+            if (tok.t === 'cond') {
+                pos++;
+                const leaf = parseLeaf(tok.v);
+                if (!leaf) throw new Error(`unrecognized condition "${tok.v}"`);
+                return leaf;
+            }
+            throw new Error(tok.t === ')' ? 'unexpected closing parenthesis' : `unexpected ${tok.t}`);
         }
 
-        if (/\bAND\b/i.test(s)) {
-            const r = parseJoined('AND');
-            if (r) return r;
-        }
-        if (/\bOR\b/i.test(s)) {
-            const r = parseJoined('OR');
-            if (r) return r;
+        function parseAnd() {
+            const items = [parseFactor()];
+            while (peek() && peek().t === 'AND') { pos++; items.push(parseFactor()); }
+            return makeGroup('AND', items, points);
         }
 
-        const parts = parsePart(s);
-        if (parts) {
-            return parts.length === 1 ? parts[0] : { type: 'multi', logic: 'AND', conditions: parts, points };
+        function parseOr() {
+            const items = [parseAnd()];
+            while (peek() && peek().t === 'OR') { pos++; items.push(parseAnd()); }
+            return makeGroup('OR', items, points);
         }
 
-        if (warnings) warnings.push(`Unrecognized condition for text question: "${condStr}". Treating as open text.`);
+        try {
+            const node = parseOr();
+            if (pos < tokens.length) throw new Error(tokens[pos].t === ')' ? 'unexpected closing parenthesis' : 'missing AND/OR between conditions');
+            return { node };
+        } catch (e) {
+            return { error: e.message };
+        }
+    }
+
+    function parseMultiCondition(condStr, points, warnings) {
+        const result = parseConditionExpression((condStr || '').trim(), points);
+        if (result.node) return result.node;
+        if (warnings) warnings.push(`Unrecognized condition for text question: "${condStr}" (${result.error}). Treating as open text.`);
         return null;
+    }
+
+    function formatInlineChecker(ic) {
+        if (!ic) return '';
+        if (ic.type === 'multi') {
+            return ic.conditions
+                .map(c => c.type === 'multi' ? `(${formatInlineChecker(c)})` : formatConditionForCanvas(c))
+                .join(` ${ic.logic} `);
+        }
+        return formatConditionForCanvas(ic);
     }
 
     // ------------------------------------------------------------------ parser
@@ -593,12 +665,7 @@
             if (block.scoringMode === 'partial') qTag += ' | scoring:partial';
         } else if (block.inlineChecker) {
             const ic = block.inlineChecker;
-            let configStr = '';
-            if (ic.type === 'multi') {
-                configStr = ic.conditions.map(formatConditionForCanvas).join(` ${ic.logic} `);
-            } else {
-                configStr = formatConditionForCanvas(ic);
-            }
+            const configStr = formatInlineChecker(ic);
             qTag = `[q: ${block.questionType} | ${configStr}`;
         } else {
             qTag = `[q: ${block.questionType || 'text'}`;
@@ -664,6 +731,14 @@
                     integrityWarnings.push('Copy/paste detection options only apply to open text questions and will be ignored: ""');
                 }
                 integrityWarnings.forEach(w => warnings.push(`Line ${i + 1}: ${w.replace(/: ""$/, '.')}`));
+                if (typePart === 'text' || typePart === 'number') {
+                    const config = inner.split('|').slice(1).map(x => x.trim())
+                        .find(x => x && !/^(\d+\s*pts?|(weight|maxwords|copycheck|overlap|maxAttempts|penalty|lock|retain|scoring|helpThreshold|override)\s*[:=].*)$/i.test(x));
+                    if (config) {
+                        const r = parseConditionExpression(config, 100);
+                        if (r.error) warnings.push(`Line ${i + 1}: Could not read checker condition "${config}" (${r.error}).`);
+                    }
+                }
                 if (typePart === 'multiselect' && !inner.includes('*')) {
                     warnings.push(`Line ${i + 1}: Multiple selection question has no correct answers marked with *.`);
                 }
@@ -702,4 +777,6 @@
     window.serializeBlocksToCanvas = serializeBlocksToCanvas;
     window.validateCanvas = validateCanvas;
     window.parseInlineCheckerCondition = function (str, points) { return parseMultiCondition(str, points, null); };
+    window.parseInlineCheckerExpression = function (str, points) { return parseConditionExpression((str || '').trim(), points); };
+    window.formatInlineChecker = formatInlineChecker;
 })();
