@@ -6,6 +6,7 @@ const { setGlobalOptions } = require('firebase-functions/v2');
 const admin = require('firebase-admin');
 const aura = require('./aura');
 const FocusPolicy = require('./focus-policy');
+const { migratePasscodes } = require('./passcode-migration');
 
 setGlobalOptions({ region: 'us-central1', cors: true, invoker: 'public' });
 
@@ -80,7 +81,12 @@ exports.passcodeSignIn = onCall(async (request) => {
   }
 
   const snap = await db.collection('students').where('email', '==', email).get();
-  const match = snap.docs.find(doc => String(doc.data().passcode) === passcode);
+  // Prefer the private secret; fall back to the legacy students.passcode until migration finishes.
+  const secrets = await Promise.all(snap.docs.map(doc => db.collection('studentSecrets').doc(doc.id).get()));
+  const match = snap.docs.find((doc, i) => {
+    const stored = secrets[i].exists ? secrets[i].data().passcode : doc.data().passcode;
+    return stored != null && String(stored) === passcode;
+  });
   if (!match) {
     const failures = (attempt.exists ? attempt.data().failures || 0 : 0) + 1;
     await attemptRef.set({
@@ -93,6 +99,79 @@ exports.passcodeSignIn = onCall(async (request) => {
   if (attempt.exists) await attemptRef.delete();
   const token = await admin.auth().createCustomToken(`student_${match.id}`, { email });
   return { token };
+});
+
+// ---------------------------------------------------------------------------
+// Passcode management. Passcodes live in studentSecrets (no client access); teachers
+// read and write them only through these callables.
+// ---------------------------------------------------------------------------
+async function requireTeacher(request) {
+  const email = requireAuthEmail(request);
+  if (!(await isTeacherEmail(email))) {
+    throw new HttpsError('permission-denied', 'Teachers only.');
+  }
+  return email;
+}
+
+exports.getStudentPasscodes = onCall(async (request) => {
+  await requireTeacher(request);
+  const ids = Array.isArray(request.data && request.data.studentIds) ? request.data.studentIds : [];
+  const unique = [...new Set(ids.map(String).filter(Boolean))].slice(0, 500);
+  const passcodes = {};
+  await Promise.all(unique.map(async (id) => {
+    const secret = await db.collection('studentSecrets').doc(id).get();
+    if (secret.exists) { passcodes[id] = String(secret.data().passcode); return; }
+    const legacy = await db.collection('students').doc(id).get();
+    if (legacy.exists && legacy.data().passcode != null) passcodes[id] = String(legacy.data().passcode);
+  }));
+  return { passcodes };
+});
+
+// entries: [{ studentId, passcode, studentEmail? }]
+exports.setStudentPasscodes = onCall(async (request) => {
+  const teacher = await requireTeacher(request);
+  const entries = Array.isArray(request.data && request.data.entries) ? request.data.entries : [];
+  if (entries.length === 0 || entries.length > 500) {
+    throw new HttpsError('invalid-argument', 'Provide between 1 and 500 passcodes.');
+  }
+  const clean = entries.map(e => ({
+    studentId: String((e && e.studentId) || '').trim(),
+    passcode: String((e && e.passcode) || '').trim(),
+    studentEmail: lowerEmail(e && e.studentEmail)
+  }));
+  if (clean.some(e => !e.studentId || e.studentId.includes('/') || !e.passcode)) {
+    throw new HttpsError('invalid-argument', 'Each entry needs a studentId and passcode.');
+  }
+  for (let i = 0; i < clean.length; i += 200) {
+    const batch = db.batch();
+    const chunk = clean.slice(i, i + 200);
+    const studentDocs = await db.getAll(...chunk.map(e => db.collection('students').doc(e.studentId)));
+    chunk.forEach((e, idx) => {
+      batch.set(db.collection('studentSecrets').doc(e.studentId), {
+        passcode: e.passcode,
+        ...(e.studentEmail ? { studentEmail: e.studentEmail } : {}),
+        updatedBy: teacher,
+        updatedAt: FieldValue.serverTimestamp()
+      }, { merge: true });
+      // Strip any legacy copy (never creates a student doc that doesn't exist yet).
+      const legacy = studentDocs[idx];
+      if (legacy.exists && Object.prototype.hasOwnProperty.call(legacy.data(), 'passcode')) {
+        batch.update(legacy.ref, { passcode: FieldValue.delete() });
+      }
+    });
+    await batch.commit();
+  }
+  return { saved: clean.length };
+});
+
+// Admin-only (hardcoded teacher list). The local script functions/scripts/migrate-passcodes.js
+// runs the same logic without needing a signed-in caller.
+exports.migratePasscodes = onCall(async (request) => {
+  const email = requireAuthEmail(request);
+  if (!aura.HARDCODED_TEACHERS.includes(email)) {
+    throw new HttpsError('permission-denied', 'Admins only.');
+  }
+  return migratePasscodes(db, FieldValue, { dryRun: !!(request.data && request.data.dryRun) });
 });
 
 // ---------------------------------------------------------------------------

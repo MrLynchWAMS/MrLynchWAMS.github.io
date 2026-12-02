@@ -1050,6 +1050,7 @@
         let isDeadlineReached = false;
         let submissionStatusListener = null;
         let submissionScoresListener = null;
+        let blankProgressListener = null;
         let lastTeacherScoreToastAt = 0;
 
         window.onload = async function () {
@@ -1583,6 +1584,7 @@
                     });
 
                 startSubmissionScoresListener();
+                startBlankProgressListener();
 
                 evaluateAccess();
 
@@ -2485,6 +2487,79 @@
                 submissionScoresListener();
                 submissionScoresListener = null;
             }
+            if (blankProgressListener) {
+                blankProgressListener();
+                blankProgressListener = null;
+            }
+        }
+
+        // Targeted refresh of one blank question's score label; never touches the answer input.
+        function updateBlankScoreLabel(block, score) {
+            if (shouldHideScoreFeedback()) return;
+            const el = document.getElementById(`blank-q-result-${block.id}`);
+            if (!el || typeof score !== 'number') return;
+            const prog = questionProgressData[block.id];
+            const { maxAttempts } = resolveBlankAttemptSettings(block);
+            const attemptLabel = prog && prog.attemptCount > 0 && (prog.attemptCount > 1 || maxAttempts > 0)
+                ? ` • Attempt ${prog.attemptCount}${maxAttempts > 0 ? '/' + maxAttempts : ''}` : '';
+            el.innerHTML = `<span class="font-bold ${score >= 90 ? 'text-green-400' : score > 0 ? 'text-yellow-400' : 'text-red-400'}">Score: ${score}</span><span class="text-xs text-gray-500 ml-1">${attemptLabel}</span>`;
+        }
+
+        // Live teacher locks/unlocks for blank assignments (teacher-locked score lives on questionProgress).
+        function startBlankProgressListener() {
+            if (blankProgressListener) { blankProgressListener(); blankProgressListener = null; }
+            if (!userProfile || !userProfile.email || !assignmentData || assignmentData.type !== 'blank') return;
+            blankProgressListener = db.collection("questionProgress")
+                .where("studentEmail", "==", userProfile.email)
+                .where("assignmentId", "==", assignmentData.id)
+                .onSnapshot(snapshot => {
+                    try {
+                        const questionBlocks = (assignmentData.blocks || []).filter(b => b.type === 'question');
+                        let changed = false;
+                        snapshot.docChanges().forEach(change => {
+                            if (change.type === 'removed' || change.doc.metadata.hasPendingWrites) return;
+                            const data = change.doc.data();
+                            const qi = parseInt(data.slideIndex, 10);
+                            const block = (data.blockId && questionBlocks.find(b => b.id === data.blockId)) || questionBlocks[qi];
+                            if (!block) return;
+                            const idx = questionBlocks.indexOf(block);
+                            const prog = questionProgressData[block.id] || (questionProgressData[block.id] = { attemptCount: 0, bestScore: 0, locked: false, normalizedAnswers: [] });
+                            const wasLocked = prog.teacherLocked === true;
+                            const prevLockedScore = prog.lockedScore;
+                            if (data.teacherLocked === true) {
+                                prog.teacherLocked = true;
+                                prog.lockedScore = Number(data.lockedScore) || 0;
+                            } else {
+                                delete prog.teacherLocked;
+                                delete prog.lockedScore;
+                            }
+                            const nowLocked = prog.teacherLocked === true;
+                            if (wasLocked === nowLocked && prevLockedScore === prog.lockedScore) return;
+                            changed = true;
+                            if (nowLocked) {
+                                slideStates[idx] = { ...(slideStates[idx] || {}), score: prog.lockedScore };
+                                updateBlankScoreLabel(block, prog.lockedScore);
+                            }
+                            if (wasLocked !== nowLocked) {
+                                const card = document.getElementById(`blank-q-card-${block.id}`);
+                                if (card) {
+                                    card.querySelectorAll('textarea, input').forEach(i => { i.disabled = nowLocked || prog.locked; });
+                                    const btn = card.querySelector('.blank-check-btn');
+                                    if (btn) btn.disabled = nowLocked || prog.locked;
+                                }
+                            }
+                        });
+                        if (changed) {
+                            const nowMs = Date.now();
+                            if (nowMs - lastTeacherScoreToastAt > 5000) {
+                                lastTeacherScoreToastAt = nowMs;
+                                showToast("Your teacher updated a score", { color: 'blue' });
+                            }
+                        }
+                    } catch (err) {
+                        console.error("Error applying live blank progress update:", err);
+                    }
+                }, err => console.error("Blank progress listener error:", err));
         }
 
         // Live teacher score edits: updates only score/maxScore/isManualGrade in memory, never answers.
@@ -2545,7 +2620,10 @@
                 if (idx === activePdfZoneIndex) setText(document.getElementById('pdf-result-display'), `Score: ${state.score}%`);
             } else if (type === 'simulation') {
                 setText(document.getElementById(`sim-result-${idx}`), `Score: ${state.score}`);
-            } else if (type !== 'blank' && idx === currentSlideIndex) {
+            } else if (type === 'blank') {
+                const block = (assignmentData.blocks || []).filter(b => b.type === 'question')[idx];
+                if (block) updateBlankScoreLabel(block, state.score);
+            } else if (idx === currentSlideIndex) {
                 const el = document.getElementById('result');
                 if (el && el.textContent.startsWith('Your Score:')) {
                     el.textContent = "Your Score: " + state.score;
