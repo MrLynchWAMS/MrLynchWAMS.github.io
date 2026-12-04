@@ -217,6 +217,8 @@
                         </div>
                     </div>
                     <div class="h-6 border-l border-gray-600 hidden md:block"></div>
+                    <div id="classStatusControls" class="flex items-center gap-2"></div>
+                    <div class="h-6 border-l border-gray-600 hidden md:block"></div>
                     <div class="flex items-center gap-2">
                         <label for="sortFilter" class="font-semibold">Sort by:</label>
                         <select id="sortFilter" onchange="changeSort(this.value)"
@@ -611,6 +613,7 @@
                             if (snap.exists) {
                                 const newData = snap.data();
                                 assignmentData = { ...assignmentData, ...newData };
+                                if (typeof updateClassStatusControls === 'function') updateClassStatusControls();
                                 if (assignmentData.type === 'lesson') renderLessonControlPanel();
                                 rebuildAllStudentData();
                             }
@@ -1007,6 +1010,7 @@
 
             const activeAvg = classAverages[activeClass] || '-';
             linksContainer.innerHTML += `<span id="activeClassAvg" class="class-avg text-xs ml-2 text-cyan-400 ${!showScores ? 'hidden' : ''}">(Avg: ${activeAvg})</span>`;
+            updateClassStatusControls();
         }
 
         function filterByClass(className) {
@@ -1019,6 +1023,7 @@
                 link.classList.toggle('text-gray-300', !isActive);
                 link.classList.toggle('hover:text-white', !isActive);
             });
+            updateClassStatusControls();
             const avgEl = document.getElementById('activeClassAvg');
             if (avgEl) {
                 const activeAvg = classAverages[activeClass] || '-';
@@ -1728,8 +1733,54 @@
             else if (currentModalView?.type === 'question') showQuestionSubmissions(currentModalView.targetAssignmentId || assignmentId, currentModalView.slide);
         }
 
+        function getScopeClasses() {
+            const assigned = (assignmentData?.assignedClasses || []).map(String);
+            return activeClass && activeClass !== 'All' ? assigned.filter(c => c === String(activeClass)) : assigned;
+        }
+
+        function getScopeEmails() {
+            const classes = getScopeClasses();
+            return new Set(allStudentData.filter(s => classes.includes(String(s.class))).map(s => s.email));
+        }
+
+        function scopeLabel() {
+            return activeClass && activeClass !== 'All' ? `class ${activeClass}` : 'ALL assigned classes';
+        }
+
+        function updateClassStatusControls() {
+            const el = document.getElementById('classStatusControls');
+            if (!el || !assignmentData) return;
+            const classes = getScopeClasses();
+            const statuses = [...new Set(classes.map(c => assignmentData.classStatus?.[c] || 'closed'))];
+            const label = statuses.length === 0 ? '-' : (statuses.length === 1 ? statuses[0] : 'mixed');
+            const color = label === 'open' ? 'text-green-400' : (label === 'closed' ? 'text-red-400' : 'text-blue-400');
+            el.innerHTML = `<span class="font-semibold">Assignment:</span>
+                <span class="text-sm font-bold uppercase ${color}">${label}</span>
+                <button onclick="setScopeStatus('open')" class="bg-green-600 hover:bg-green-700 text-white font-bold py-1 px-3 rounded-lg text-sm">Open</button>
+                <button onclick="setScopeStatus('closed')" class="bg-yellow-600 hover:bg-yellow-700 text-white font-bold py-1 px-3 rounded-lg text-sm">Close</button>`;
+        }
+
+        async function setScopeStatus(status) {
+            const classes = getScopeClasses();
+            if (!classes.length) return;
+            const FP = firebase.firestore.FieldPath;
+            const args = [];
+            classes.forEach(c => args.push(new FP('classStatus', c), status));
+            try {
+                await db.collection("assignments").doc(assignmentData.id).update(...args);
+                assignmentData.classStatus = assignmentData.classStatus || {};
+                classes.forEach(c => assignmentData.classStatus[c] = status);
+                updateClassStatusControls();
+                showToast(`Assignment ${status === 'open' ? 'opened' : 'closed'} for ${scopeLabel()}.`, { color: 'green' });
+            } catch (e) {
+                console.error(e);
+                showToast("Failed to update assignment status.", { color: 'red' });
+            }
+        }
+
         async function regradeAllSubmissions() {
-            if (!confirm("Are you sure you want to regrade ALL submissions for this assignment? This cannot be undone.")) return;
+            if (!confirm(`Are you sure you want to regrade ALL submissions for ${scopeLabel()}? This cannot be undone.`)) return;
+            const scopeEmails = getScopeEmails();
 
             const regradeBtn = document.getElementById('regradeAllButton');
             regradeBtn.disabled = true;
@@ -1760,7 +1811,7 @@
 
             try {
                 if (assignmentData.type === 'lesson') {
-                    const allSubmissions = allStudentData.flatMap(s => s.submissions);
+                    const allSubmissions = allStudentData.filter(s => scopeEmails.has(s.email)).flatMap(s => s.submissions);
                     if (allSubmissions.length === 0) {
                         showToast("No submissions found to regrade.", { color: 'default' });
                         return;
@@ -1789,6 +1840,7 @@
                 let skippedLocked = 0;
                 submissionsSnapshot.forEach(doc => {
                     const submission = { id: doc.id, ...doc.data() };
+                    if (!scopeEmails.has(submission.studentEmail)) return;
                     if (isTeacherLockedQuestion(submission.studentEmail, submission.assignmentId, submission.slideIndex)) {
                         skippedLocked++;
                         return;
@@ -1814,7 +1866,8 @@
         async function regradeQuestion(slideIndex) {
             // Check if currentModalView has targetAssignmentId
             const targetAssignmentId = (currentModalView && currentModalView.targetAssignmentId) ? currentModalView.targetAssignmentId : assignmentId;
-            showToast(`Regrading Question ${slideIndex + 1}...`, { color: 'blue' });
+            const scopeEmails = getScopeEmails();
+            showToast(`Regrading Question ${slideIndex + 1} for ${scopeLabel()}...`, { color: 'blue' });
 
             try {
                 const submissionsSnapshot = await db.collection("submissions")
@@ -1832,6 +1885,7 @@
                 let skippedLocked = 0;
                 submissionsSnapshot.forEach(doc => {
                     const submission = { id: doc.id, ...doc.data() };
+                    if (!scopeEmails.has(submission.studentEmail)) return;
                     if (isTeacherLockedQuestion(submission.studentEmail, submission.assignmentId, submission.slideIndex)) {
                         skippedLocked++;
                         return;
