@@ -916,6 +916,13 @@ Reading level: [GRADE LEVEL]</p>
                 const isGlobal = TEACHER_EMAILS.map(e => e.toLowerCase()).includes(currentUserEmail);
                 let hasAccess = isOwner || isCoTeacher || isGlobal;
 
+                if (!hasAccess) {
+                    try {
+                        const meDoc = await db.collection("teachers").doc(currentUserEmail).get();
+                        if (meDoc.exists && meDoc.data().isAdmin === true) hasAccess = true;
+                    } catch (e) { }
+                }
+
                 if (!hasAccess && assignmentData.teacherEmail) {
                     try {
                         const ownerDoc = await db.collection("teachers").doc(assignmentData.teacherEmail).get();
