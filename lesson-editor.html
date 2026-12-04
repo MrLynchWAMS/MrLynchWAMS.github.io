@@ -65,6 +65,7 @@
         </div>
         <div>
           <a href="./assignments.html" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg mr-2">&larr; Back to Assignments</a>
+          <a id="openDashboardLink" href="#" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg mr-2">📊 Dashboard</a>
           <button onclick="saveAssignment()" id="saveBtn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg mr-2">Save Lesson</button>
           <button id="signOutButton" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg">Sign Out</button>
         </div>
@@ -255,7 +256,18 @@
             // Authorization
             const isOwner = assignmentData.teacherEmail === currentUserEmail;
             const isCoTeacher = assignmentData.coTeachers && assignmentData.coTeachers.includes(currentUserEmail);
-            if (!isOwner && !isCoTeacher) {
+            let hasAccess = isOwner || isCoTeacher;
+            if (!hasAccess) {
+                // Match dashboard.html: admins and implicit global co-teachers may edit
+                const [me, owner] = await Promise.all([
+                    db.collection("teachers").doc(currentUserEmail).get(),
+                    assignmentData.teacherEmail ? db.collection("teachers").doc(assignmentData.teacherEmail).get() : Promise.resolve(null)
+                ]);
+                const isAdmin = me.exists && me.data().isAdmin === true;
+                const isImplicit = !!(owner && owner.exists && (owner.data().coTeachingFor || []).map(e => String(e).toLowerCase()).includes(currentUserEmail));
+                hasAccess = isAdmin || isImplicit;
+            }
+            if (!hasAccess) {
                 document.getElementById('loading-text').innerText = "Access denied.";
                 return;
             }
@@ -312,6 +324,7 @@
             document.getElementById('assignmentTitle').innerText = assignmentData.name;
             document.getElementById('titleInput').value = assignmentData.name;
             document.getElementById('shareLink').value = `${window.location.origin}/classroompicker.html?assignmentId=${assignmentId}`;
+            document.getElementById('openDashboardLink').href = `./dashboard.html?assignmentId=${encodeURIComponent(assignmentId)}`;
 
             renderSections();
 

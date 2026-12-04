@@ -140,6 +140,7 @@
                     <a href="./assignments.html"
                         class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">&larr; Back to
                         Assignments</a>
+                    <a id="openDashboardLink" href="#" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg">📊 Dashboard</a>
                     <button onclick="saveAssignment()" id="saveBtn"
                         class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg">Save Assignment</button>
                     <button onclick="restorePreviousVersion()" title="Restore Previous Version"
@@ -915,6 +916,13 @@ Reading level: [GRADE LEVEL]</p>
                 const isGlobal = TEACHER_EMAILS.map(e => e.toLowerCase()).includes(currentUserEmail);
                 let hasAccess = isOwner || isCoTeacher || isGlobal;
 
+                if (!hasAccess) {
+                    try {
+                        const meDoc = await db.collection("teachers").doc(currentUserEmail).get();
+                        if (meDoc.exists && meDoc.data().isAdmin === true) hasAccess = true;
+                    } catch (e) { }
+                }
+
                 if (!hasAccess && assignmentData.teacherEmail) {
                     try {
                         const ownerDoc = await db.collection("teachers").doc(assignmentData.teacherEmail).get();
@@ -959,6 +967,7 @@ Reading level: [GRADE LEVEL]</p>
 
                 document.getElementById('assignmentTitle').textContent = `Editing: ${assignmentData.name || 'Untitled Assignment'}`;
                 document.getElementById('shareLink').value = `https://custom.scienceclass.rocks/classroompicker.html?assignmentId=${assignmentId}`;
+                document.getElementById('openDashboardLink').href = `./dashboard.html?assignmentId=${encodeURIComponent(assignmentId)}`;
 
                 // Post-Submission Policy
                 document.getElementById('postSubmissionRule').value = assignmentData.postSubmissionRule || 'open';

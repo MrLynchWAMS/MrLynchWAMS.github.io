@@ -199,6 +199,10 @@
                     <a href="./assignments.html"
                         class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">&larr; All
                         Assignments</a>
+                    <a id="editAssignmentLink" href="#"
+                        class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">✏️ Edit</a>
+                    <a id="studentViewLink" href="#" target="_blank" rel="noopener"
+                        class="bg-green-700 hover:bg-green-800 text-white font-bold py-2 px-4 rounded-lg">👁️ Student View</a>
                     <button onclick="handleSignOut()"
                         class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg">Sign Out</button>
                 </div>
@@ -839,6 +843,10 @@
 
                 document.title = assignmentData.name + " - Dashboard";
                 document.getElementById('dashboardTitle').textContent = `Dashboard for: ${assignmentData.name}`;
+                const editorPages = { pdf: 'pdf-editor.html', video: 'video-editor.html', simulation: 'sim-editor.html', lesson: 'lesson-editor.html', blank: 'blank-editor.html' };
+                const encodedId = encodeURIComponent(assignmentId);
+                document.getElementById('editAssignmentLink').href = `./${editorPages[assignmentData.type] || 'editor.html'}?id=${encodedId}`;
+                document.getElementById('studentViewLink').href = `./classroompicker.html?assignmentId=${encodedId}`;
 
                 // Apply saved modes
                 if (fullWidthMode) {
