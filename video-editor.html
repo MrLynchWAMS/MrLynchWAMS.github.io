@@ -193,6 +193,7 @@
           <a href="./assignments.html"
             class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg">&larr; Back to
             Assignments</a>
+          <a id="openDashboardLink" href="#" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg">📊 Dashboard</a>
           <button onclick="saveAssignment()" id="saveBtn"
             class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg">Save Assignment</button>
           <button id="signOutButton" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg">Sign
@@ -838,6 +839,7 @@
         document.getElementById('editorContent').classList.remove('hidden');
         document.getElementById('assignmentTitle').textContent = `Editing: ${assignmentData.name}`;
         document.getElementById('shareLink').value = `https://custom.scienceclass.rocks/classroompicker.html?assignmentId=${assignmentId}`;
+        document.getElementById('openDashboardLink').href = `./dashboard.html?assignmentId=${encodeURIComponent(assignmentId)}`;
         document.getElementById('postSubmissionRule').value = assignmentData.postSubmissionRule || 'open';
         document.getElementById('scoringMode').value = assignmentData.scoringMode || 'instant';
 

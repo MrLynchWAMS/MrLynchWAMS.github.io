@@ -65,6 +65,7 @@
         </div>
         <div>
           <a href="./assignments.html" class="bg-gray-600 hover:bg-gray-700 text-white font-bold py-2 px-4 rounded-lg mr-2">&larr; Back to Assignments</a>
+          <a id="openDashboardLink" href="#" class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg mr-2">📊 Dashboard</a>
           <button onclick="saveAssignment()" id="saveBtn" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg mr-2">Save Lesson</button>
           <button id="signOutButton" class="bg-red-600 hover:bg-red-700 text-white font-bold py-2 px-4 rounded-lg">Sign Out</button>
         </div>
@@ -312,6 +313,7 @@
             document.getElementById('assignmentTitle').innerText = assignmentData.name;
             document.getElementById('titleInput').value = assignmentData.name;
             document.getElementById('shareLink').value = `${window.location.origin}/classroompicker.html?assignmentId=${assignmentId}`;
+            document.getElementById('openDashboardLink').href = `./dashboard.html?assignmentId=${encodeURIComponent(assignmentId)}`;
 
             renderSections();
 
