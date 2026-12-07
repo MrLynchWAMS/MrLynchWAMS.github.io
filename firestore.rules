@@ -87,6 +87,19 @@ service cloud.firestore {
       allow create, update: if request.auth != null && isCoTeacherFor(request.resource.data.assignmentId);
     }
 
+    match /assignmentOpens/{openId} {
+      allow read, write, delete: if isTeacher();
+      allow read: if request.auth != null
+        && (resource == null || resource.data.studentEmail.lower() == authEmail());
+      allow create: if request.auth != null
+        && request.resource.data.studentEmail.lower() == authEmail()
+        && openId == request.resource.data.assignmentId + '_' + authEmail();
+      allow update: if request.auth != null
+        && resource.data.studentEmail.lower() == authEmail()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastOpenedAt']);
+      allow read: if request.auth != null && isCoTeacherFor(resource.data.assignmentId);
+    }
+
     match /focusViolations/{violationId} {
       allow read, write, delete: if isTeacher();
       allow read: if request.auth != null && resource.data.studentEmail == authEmail();

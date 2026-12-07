@@ -1798,6 +1798,28 @@
             }
         }
 
+        // Open tracking lives in its own collection: submissionStatus existence means "completed" in lessons.
+        async function recordAssignmentOpen() {
+            if (userProfile.isTeacher || localStorage.getItem('impersonatedUserEmail')) return;
+            try {
+                const ref = db.collection("assignmentOpens").doc(`${assignmentData.id}_${userProfile.email}`);
+                const existing = await ref.get();
+                const now = firebase.firestore.FieldValue.serverTimestamp();
+                if (existing.exists) {
+                    await ref.update({ lastOpenedAt: now });
+                } else {
+                    await ref.set({
+                        assignmentId: assignmentData.id,
+                        studentEmail: userProfile.email,
+                        firstOpenedAt: now,
+                        lastOpenedAt: now
+                    });
+                }
+            } catch (e) {
+                console.warn("Could not record assignment open:", e);
+            }
+        }
+
         async function initializeStudentSession() {
             sessionInitialized = true; // Mark session as started so evaluateAccess restore-view knows submissions will be loaded
             document.getElementById('loginContainer').classList.add('hidden');
@@ -1811,6 +1833,8 @@
             if (statusDoc.exists) {
                 isSubmitted = statusDoc.data().status === 'submitted';
             }
+
+            recordAssignmentOpen();
 
             await fetchStudentSubmissions();
 

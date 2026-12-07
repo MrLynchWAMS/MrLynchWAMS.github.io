@@ -293,6 +293,11 @@
                             Grades</button>
                         <button id="exportButton"
                             class="bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg text-sm">CSV</button>
+                        <label class="flex items-center gap-1 text-sm" title="Include student names in the answers export"><input type="checkbox" id="answersIncludeNames" class="h-4 w-4 rounded border-gray-600 bg-gray-700"> Names</label>
+                        <button onclick="exportAnswers({ mode: 'copy', includeNames: document.getElementById('answersIncludeNames').checked })" title="Copy every answer for all questions (current class view)"
+                            class="bg-teal-600 hover:bg-teal-700 text-white font-bold py-2 px-4 rounded-lg text-sm">Copy Answers</button>
+                        <button onclick="exportAnswers({ mode: 'csv', includeNames: document.getElementById('answersIncludeNames').checked })" title="Download every answer for all questions as CSV (current class view)"
+                            class="bg-teal-800 hover:bg-teal-900 text-white font-bold py-2 px-4 rounded-lg text-sm">Answers CSV</button>
                         <button id="regradeAllButton" onclick="regradeAllSubmissions()"
                             class="bg-purple-600 hover:bg-purple-700 text-white font-bold py-2 px-4 rounded-lg text-sm">Regrade</button>
                     </div>
@@ -393,6 +398,7 @@
         let auraByStudent = new Map();
         let submittedStatusByStudent = new Map();
         let submittedEmails = new Set();
+        let assignmentOpensByStudent = new Map(); // Key: studentEmail, Value: { first, last } (ms)
         let questionProgressByStudent = new Map(); // Key: studentEmail, Value: Map of slideIndex -> progressData
         let simDataByStudent = new Map();
         let studentsMap = new Map();
@@ -680,6 +686,32 @@
                     });
                 unsubscribeArray.push(unProg);
 
+                // Listener 5.5: Assignment opens (written by the student view)
+                const opensByDoc = new Map();
+                const unOpen = db.collection("assignmentOpens")
+                    .where("assignmentId", "in", chunk)
+                    .onSnapshot(openSnapshot => {
+                        openSnapshot.docChanges().forEach(change => {
+                            if (change.type === "removed") opensByDoc.delete(change.doc.id);
+                            else opensByDoc.set(change.doc.id, change.doc.data());
+                        });
+                        const merged = new Map();
+                        opensByDoc.forEach(d => {
+                            const email = d.studentEmail ? d.studentEmail.toLowerCase() : '';
+                            if (!email) return;
+                            const first = d.firstOpenedAt?.toMillis ? d.firstOpenedAt.toMillis() : null;
+                            const last = d.lastOpenedAt?.toMillis ? d.lastOpenedAt.toMillis() : first;
+                            const cur = merged.get(email) || { first: null, last: null };
+                            if (first && (!cur.first || first < cur.first)) cur.first = first;
+                            if (last && (!cur.last || last > cur.last)) cur.last = last;
+                            merged.set(email, cur);
+                        });
+                        // Chunks are independent listeners; merge into the shared map per chunk's students
+                        merged.forEach((v, email) => assignmentOpensByStudent.set(email, v));
+                        rebuildAllStudentData();
+                    });
+                unsubscribeArray.push(unOpen);
+
                 // Listener 6: Simulation Data
                 const unSim = db.collection("simulationData")
                     .where("assignmentId", "in", chunk)
@@ -751,6 +783,7 @@
                         furthestReachedTime: statusData.furthestReachedTime || 0,
                         videoDuration: statusData.videoDuration || 0,
                         questionProgress,
+                        opened: assignmentOpensByStudent.get(student.email) || null,
                         simData: simDataByStudentLocal.get(student.email) || null,
                         sectionSubmissions
                     };
@@ -1343,6 +1376,7 @@
                     }
                 }
                 
+                const openedBadgeHtml = getOpenedIndicator(student);
                 let watchTimeCell = '';
                 if (showWatchTime && assignmentData.type === 'video') {
                     const mins = Math.floor(student.watchTime / 60);
@@ -1365,7 +1399,7 @@
                 tableHtml += `<tr class="hover:bg-gray-700 group">
                 <td class="px-3 py-4 whitespace-nowrap text-sm font-medium text-white sticky-col-1">
                     <div class="flex items-center justify-between gap-2">
-                        <span class="cursor-pointer hover:text-yellow-400 truncate flex-1" onclick="showStudentSubmissions('${escapedEmail}')">${displayName}${tierBadgeHtml}${avgScoreDisplay}</span>
+                        <span class="cursor-pointer hover:text-yellow-400 truncate flex-1" onclick="showStudentSubmissions('${escapedEmail}')">${displayName}${tierBadgeHtml}${avgScoreDisplay}</span>${openedBadgeHtml}
                         <button onclick="startImpersonating('${escapedEmail}', '${student.name.replace(/'/g, "\\'")}')" title="Impersonate ${student.name}" class="hidden group-hover:inline-block ml-2 text-yellow-400 hover:text-yellow-300 text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-800 border border-yellow-500/30 hover:border-yellow-400 transition-all shrink-0">🎭 Impersonate</button>
                     </div>
                 </td>
@@ -2308,7 +2342,12 @@
             
             // Regrade button needs to regrade specifically for this targetAssignmentId if it's a lesson. 
             // We'll leave it calling regradeQuestion(slideIndex) but we may need to pass targetAssignmentId there too later.
-            document.getElementById('modalTitle').innerHTML = `All Submissions for ${qLabel} <button onclick="regradeQuestion(${slideIndex})" class="ml-4 text-sm bg-purple-600 hover:bg-purple-700 text-white px-3 py-1 rounded-lg">Regrade</button>`;
+            document.getElementById('modalTitle').innerHTML = `All Submissions for ${qLabel} <button onclick="regradeQuestion(${slideIndex})" class="ml-4 text-sm bg-purple-600 hover:bg-purple-700 text-white px-3 py-1 rounded-lg">Regrade</button>
+                <span class="ml-4 inline-flex items-center gap-2 text-sm font-normal">
+                    <label class="flex items-center gap-1"><input type="checkbox" id="qExportNames" class="h-4 w-4 rounded border-gray-600 bg-gray-700"> Names</label>
+                    <button onclick="exportAnswers({ mode: 'copy', includeNames: document.getElementById('qExportNames').checked, assignmentId: '${escapeHtml(targetAssignmentId)}', slideIndex: ${slideIndex} })" class="bg-teal-600 hover:bg-teal-700 text-white px-3 py-1 rounded-lg">Copy answers</button>
+                    <button onclick="exportAnswers({ mode: 'csv', includeNames: document.getElementById('qExportNames').checked, assignmentId: '${escapeHtml(targetAssignmentId)}', slideIndex: ${slideIndex} })" class="bg-teal-800 hover:bg-teal-900 text-white px-3 py-1 rounded-lg">CSV</button>
+                </span>`;
 
             const studentsForModal = getCurrentlySortedStudents();
 
@@ -2830,6 +2869,103 @@
                 toast.classList.add('animate-fade-out-down');
                 toast.addEventListener('animationend', () => toast.remove());
             }, duration);
+        }
+
+        function formatDashTime(ms) {
+            return new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+        }
+
+        function getOpenedIndicator(student) {
+            const opened = student.opened;
+            const subTimes = student.submissions.map(s => (s.timestamp?.seconds || 0) * 1000).filter(Boolean);
+            const lastChange = subTimes.length ? Math.max(...subTimes) : null;
+            if (!opened && !lastChange) {
+                return `<span class="ml-1 text-gray-500 text-xs shrink-0" title="Not opened yet">○</span>`;
+            }
+            const first = opened?.first || (subTimes.length ? Math.min(...subTimes) : null);
+            const lines = [`First opened: ${first ? formatDashTime(first) : 'unknown'}`];
+            if (opened?.last) lines.push(`Last opened: ${formatDashTime(opened.last)}`);
+            if (lastChange) lines.push(`Last changed: ${formatDashTime(lastChange)}`);
+            return `<span class="ml-1 text-green-400 text-xs shrink-0 cursor-default" title="${escapeHtml(lines.join('\n'))}">●</span>`;
+        }
+
+        function getExportQuestionList() {
+            const list = [];
+            if (assignmentData.type === 'lesson' && assignmentData.sections && window.linkedAssignmentsData) {
+                assignmentData.sections.forEach(sec => {
+                    const linked = window.linkedAssignmentsData[sec.linkedAssignmentId];
+                    if (!linked) return;
+                    const n = linked.type === 'pdf' ? (linked.questionZones || []).length : linked.type === 'video' ? (linked.videoQuestions || []).length : linked.type === 'simulation' ? (linked.simQuestions || []).length : (linked.slideIds || []).length;
+                    for (let i = 0; i < n; i++) list.push({ label: `${sec.title} - Q${i + 1}`, assignmentId: linked.id, slideIndex: i });
+                });
+            } else {
+                const n = assignmentData.type === 'pdf' ? (assignmentData.questionZones || []).length : assignmentData.type === 'video' ? (assignmentData.videoQuestions || []).length : assignmentData.type === 'simulation' ? (assignmentData.simQuestions || []).length : assignmentData.type === 'blank' ? (assignmentData.blocks || []).filter(b => b.type === 'question').length : (assignmentData.slideIds || []).length;
+                for (let i = 0; i < n; i++) list.push({ label: `Q${i + 1}`, assignmentId: assignmentData.id, slideIndex: i });
+            }
+            return list;
+        }
+
+        // Exports the latest answer per student for the students in the current class view.
+        // Pass assignmentId + slideIndex for one question; omit them for every question.
+        function exportAnswers({ mode, includeNames, assignmentId: targetId, slideIndex }) {
+            const students = getCurrentlySortedStudents();
+            let questions = getExportQuestionList();
+            if (slideIndex !== undefined) {
+                questions = questions.filter(q => q.slideIndex === slideIndex && q.assignmentId === targetId);
+                if (!questions.length) questions = [{ label: getQuestionLabel(slideIndex, targetId), assignmentId: targetId, slideIndex }];
+            }
+
+            const rows = [];
+            questions.forEach(q => {
+                students.forEach(student => {
+                    const latest = student.submissions
+                        .filter(s => s.slideIndex === q.slideIndex && s.assignmentId === q.assignmentId)
+                        .sort((a, b) => (b.timestamp?.seconds || 0) - (a.timestamp?.seconds || 0))[0];
+                    if (!latest) return;
+                    const answer = latest.answer == null ? '' : (typeof latest.answer === 'string' ? latest.answer : JSON.stringify(latest.answer));
+                    rows.push({ question: q.label, name: student.name, email: student.email, answer });
+                });
+            });
+
+            if (!rows.length) { showToast('No answers to export.', { color: 'red' }); return; }
+
+            if (mode === 'csv') {
+                const esc = v => `"${String(v).replace(/"/g, '""')}"`;
+                const header = ['Question', ...(includeNames ? ['Name', 'Email'] : []), 'Answer'];
+                const lines = [header.map(esc).join(',')].concat(rows.map(r => [r.question, ...(includeNames ? [r.name, r.email] : []), r.answer].map(esc).join(',')));
+                const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+                const a = document.createElement('a');
+                a.href = URL.createObjectURL(blob);
+                a.download = `${(assignmentData.name || 'assignment').replace(/[^\w-]+/g, '_')}_answers.csv`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(a.href);
+                showToast(`Exported ${rows.length} answers.`, { color: 'green' });
+                return;
+            }
+
+            const multiline = rows.some(r => r.answer.includes('\n'));
+            const sep = multiline ? '\n---\n' : '\n';
+            const fmt = r => includeNames ? `${r.name}: ${r.answer}` : r.answer;
+            const text = questions.length > 1
+                ? questions.map(q => {
+                    const qr = rows.filter(r => r.question === q.label);
+                    return qr.length ? `=== ${q.label} ===\n${qr.map(fmt).join(sep)}` : '';
+                }).filter(Boolean).join('\n\n')
+                : rows.map(fmt).join(sep);
+
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast(`Copied ${rows.length} answers to clipboard!`, { color: 'green' });
+            } catch (err) {
+                showToast('Failed to copy answers.', { color: 'red' });
+            }
+            document.body.removeChild(ta);
         }
 
         function copyGrades() {
