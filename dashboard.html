@@ -505,6 +505,9 @@
             unsubscribeStudents = db.collection("students")
                 .onSnapshot(studentSnapshot => {
                     const assignmentTeacher = assignmentData.teacherEmail ? assignmentData.teacherEmail.toLowerCase() : 'klynch@mtps.us';
+                    // Rosters of the owner, listed co-teachers, and the teacher viewing this dashboard all count
+                    const rosterOwners = new Set([assignmentTeacher, ...(assignmentData.coTeachers || []).map(e => String(e).toLowerCase())]);
+                    if (currentUserEmail) rosterOwners.add(currentUserEmail);
 
                     studentSnapshot.docChanges().forEach(change => {
                         const studentData = change.doc.data();
@@ -512,7 +515,7 @@
                         const studentEmail = studentData.email ? studentData.email.toLowerCase() : '';
 
                         if (change.type === "added" || change.type === "modified") {
-                            if (studentTeacher === assignmentTeacher && studentEmail && !studentData.isArchived) {
+                            if (rosterOwners.has(studentTeacher) && studentEmail && !studentData.isArchived) {
                                 studentsMap.set(studentEmail, { ...studentData, email: studentEmail });
                             } else if (studentEmail) {
                                 studentsMap.delete(studentEmail);

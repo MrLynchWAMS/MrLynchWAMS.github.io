@@ -1030,6 +1030,11 @@ John Smith, john@example.com, 5678, Period 1"></textarea>
                 // Remove empty parts if any
                 parts = parts.filter(Boolean);
 
+                // Unquoted "Last, First" names split into two cells; rejoin them when the email lands in column 3
+                if (parts.length >= 4 && !parts[1].includes('@') && parts[2].includes('@')) {
+                    parts = [`${parts[1]} ${parts[0]}`, ...parts.slice(2)];
+                }
+
                 if (parts.length < 3) {
                     errors.push(`Line ${idx + 1}: expected at least Name, Email, Passcode.`);
                     return;
