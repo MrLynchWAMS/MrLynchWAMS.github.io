@@ -3696,7 +3696,7 @@
                     const parts = [];
                     if (unanswered.length) parts.push(`${unanswered.length} unanswered`);
                     if (unsaved.length) parts.push(`${unsaved.length} unsaved`);
-                    const nums = [...new Set([...unanswered, ...unsaved])].sort((a, b) => a - b).map(n => `Q${n}`).join(', ');
+                    const nums = [...new Set([...unanswered, ...unsaved])].map(blankDisplayNumber).sort((a, b) => a - b).map(n => `Q${n}`).join(', ');
                     confirmMessage = `You have ${parts.join(' and ')} question(s): ${nums}. Submit anyway? This action cannot be undone.`;
                 }
             }
@@ -4173,6 +4173,36 @@
             });
         }
 
+        // Optional per-student question shuffle. Only question blocks move (among question slots of
+        // their own split group); passages/text stay put. Scoring keys always use the original index.
+        function blankShuffleSeed(str) {
+            let h = 2166136261;
+            for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+            return h >>> 0;
+        }
+        function blankDisplayBlocks(blocks, isTeacher) {
+            if (assignmentData.randomizeQuestions !== true || isTeacher) return blocks;
+            let seed = blankShuffleSeed(`${assignmentData.id}|${userProfile?.email || ''}`);
+            const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
+            const slots = {};
+            blocks.forEach((b, i) => { if (b.type === 'question') (slots[b.splitGroup || ''] = slots[b.splitGroup || ''] || []).push(i); });
+            const out = blocks.slice();
+            Object.values(slots).forEach(pos => {
+                const qs = pos.map(i => blocks[i]);
+                for (let i = qs.length - 1; i > 0; i--) {
+                    const j = Math.floor(rand() * (i + 1));
+                    [qs[i], qs[j]] = [qs[j], qs[i]];
+                }
+                pos.forEach((i, k) => { out[i] = qs[k]; });
+            });
+            return out;
+        }
+        function blankDisplayNumber(origIdx) {
+            const n = blankDisplayNumbers[origIdx];
+            return n !== undefined ? n : origIdx + 1;
+        }
+        let blankDisplayNumbers = {};
+
         function renderBlankStudentView() {
             // Clear any previous per-question timers
             blankQTimerIntervals.forEach(id => clearInterval(id));
@@ -4196,7 +4226,6 @@
             const deadlineMultiplier = hasMods ? (mods.timeMultiplier || 1.0) : 1.0;
 
             let html = '';
-            let qIndex = 0;
             const qTimerData = []; // [{blockId, dueAt}] — timers started after innerHTML set
 
             // Blocks sharing a splitGroup render as a two-pane section (passage left, questions right).
@@ -4210,7 +4239,9 @@
                 openGroup = null; groupRef = ''; groupQ = '';
             };
 
-            blocks.forEach(block => {
+            blankDisplayNumbers = {};
+            let displayCount = 0;
+            blankDisplayBlocks(blocks, isTeacher).forEach(block => {
                 const blockGroup = block.splitGroup || null;
                 if (blockGroup !== openGroup) {
                     closeSplitGroup();
@@ -4231,7 +4262,8 @@
                 } else if (block.type === 'iframe') {
                     html += renderer.renderIframe(block.url || '', block.options);
                 } else if (block.type === 'question') {
-                    const idx = qIndex;
+                    const idx = questionBlocks.indexOf(block);
+                    blankDisplayNumbers[idx] = ++displayCount;
                     const qKey = `q${idx + 1}`;
                     const state = slideStates[idx] || {};
                     const savedAnswer = state.answer || '';
@@ -4336,7 +4368,7 @@
                     html += `<div class="bg-gray-800 p-5 rounded-lg border border-gray-700" id="blank-q-card-${block.id}">
                         <div class="flex justify-between items-start mb-1">
                             <div>
-                                <span class="text-xs font-bold text-blue-400 uppercase tracking-wide">Question ${idx + 1}</span>
+                                <span class="text-xs font-bold text-blue-400 uppercase tracking-wide">Question ${displayCount}</span>
                                 <p class="font-semibold text-base text-white">${renderer.escapeHtml(block.prompt || '')}</p>
                                 ${showPerQWbBtn ? `<span class="inline-block mt-1 text-xs text-blue-300 bg-blue-900 border border-blue-700 rounded px-2 py-0.5">📖 Word Bank (${perQWbWordCount} word${perQWbWordCount !== 1 ? 's' : ''})</span>` : ''}
                             </div>
@@ -4363,7 +4395,6 @@
                             <span id="blank-q-result-${block.id}" class="text-sm font-semibold">${scoreDisplay}</span>
                         </div>
                     </div>`;
-                    qIndex++;
                 }
                 if (openGroup) {
                     const piece = html.slice(htmlBefore);
