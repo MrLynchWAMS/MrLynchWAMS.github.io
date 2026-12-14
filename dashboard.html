@@ -623,7 +623,7 @@
                                 const newData = snap.data();
                                 assignmentData = { ...assignmentData, ...newData };
                                 if (typeof updateClassStatusControls === 'function') updateClassStatusControls();
-                                if (assignmentData.type === 'lesson') renderLessonControlPanel();
+                                if (assignmentData.type === 'lesson' || assignmentData.type === 'blank') renderLessonControlPanel();
                                 rebuildAllStudentData();
                             }
                         });
@@ -1065,17 +1065,24 @@
                 const activeAvg = classAverages[activeClass] || '-';
                 avgEl.textContent = `(Avg: ${activeAvg})`;
             }
-            if (assignmentData && assignmentData.type === 'lesson') {
+            if (assignmentData && (assignmentData.type === 'lesson' || assignmentData.type === 'blank')) {
                 renderLessonControlPanel();
             }
             changeSort(sortMode);
         }
 
         function renderLessonControlPanel() {
-            if (assignmentData.type !== 'lesson') return;
+            const isBlank = assignmentData.type === 'blank';
+            if (assignmentData.type !== 'lesson' && !isBlank) return;
             const panel = document.getElementById('lessonControlPanel');
             const list = document.getElementById('lessonSectionsList');
-            panel.classList.remove('hidden');
+            // Blank assignments: every section after the first can be opened/closed per class.
+            const panelSections = isBlank
+                ? (assignmentData.blocks || []).filter(b => b.type === 'section').filter((b, i, arr) => !(i === 0 && assignmentData.blocks[0] === b))
+                : assignmentData.sections;
+            panel.classList.toggle('hidden', isBlank && panelSections.length === 0);
+            const heading = panel.querySelector('h2');
+            if (heading) heading.textContent = isBlank ? 'Section Access' : 'Lesson Control Panel';
             
             list.innerHTML = '';
             if (activeClass === 'All') {
@@ -1085,20 +1092,23 @@
 
             const currentStatusMap = assignmentData.sectionStatus?.[activeClass] || {};
             let contentHtml = '';
-            assignmentData.sections.forEach(sec => {
+            panelSections.forEach(sec => {
                 const status = currentStatusMap[sec.id] || 'auto';
+                const autoLabel = isBlank
+                    ? ((sec.unlock === 'teacher') ? 'AUTO (Closed until opened)' : (sec.unlock === 'score') ? `AUTO (Opens at ${Number.isFinite(sec.minScore) ? sec.minScore : 70}% on previous section)` : 'AUTO (Open)')
+                    : 'AUTO (Conditions)';
                 const isOverridden = assignmentData.manualOverrides?.[activeClass]?.[sec.id] === 'open';
                 
                 let statusInfo = '';
                 if (status === 'open') statusInfo = '<span class="text-green-400 font-bold">FORCE OPEN</span>';
                 else if (status === 'closed') statusInfo = '<span class="text-red-400 font-bold">FORCE CLOSED</span>';
-                else statusInfo = '<span class="text-blue-400 font-bold italic">AUTO (Conditions)</span>';
+                else statusInfo = `<span class="text-blue-400 font-bold italic">${autoLabel}</span>`;
 
                 contentHtml += `
                 <div class="p-3 bg-gray-700/30 rounded border border-gray-600 flex flex-col gap-3">
                     <div class="flex justify-between items-center">
                         <div>
-                            <div class="text-xs font-bold text-gray-300 uppercase">${sec.title}</div>
+                            <div class="text-xs font-bold text-gray-300 uppercase">${escapeHtml(sec.title || 'Untitled section')}</div>
                             <div class="text-[10px] text-gray-400">Current: ${statusInfo}</div>
                         </div>
                         <div class="flex gap-1">
@@ -1110,12 +1120,12 @@
                                 class="px-2 py-1 rounded text-[10px] font-bold border transition ${status === 'closed' ? 'bg-red-600 border-red-500 text-white' : 'border-gray-600 text-gray-400 hover:border-gray-500'}">CLOSE</button>
                         </div>
                     </div>
-                    <div>
+                    ${isBlank ? '' : `<div>
                         <button onclick="toggleSectionOverride('${sec.id}')" 
                             class="px-3 py-1 rounded text-[10px] font-bold border transition ${isOverridden ? 'bg-blue-600/20 border-blue-500 text-blue-400' : 'border-gray-600 text-gray-500 hover:border-gray-400'}">
                             ${isOverridden ? '🔓 GATING OVERRIDDEN' : '🔒 ENFORCE GATING'}
                         </button>
-                    </div>
+                    </div>`}
                 </div>`;
             });
             list.innerHTML = contentHtml;

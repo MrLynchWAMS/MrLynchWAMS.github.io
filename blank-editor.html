@@ -191,7 +191,7 @@
                         class="mt-1 h-4 w-4 accent-yellow-400">
                     <div>
                         <label for="randomizeQuestions" class="font-semibold text-white text-xl">Randomize question order for students</label>
-                        <p id="randomizeQuestionsHelp" class="text-gray-400 text-sm">Each student sees the questions in their own (stable) order. Only questions move; text, images and videos stay where you placed them, and questions inside a Passage + Questions group shuffle within that group. Your dashboard and deadlines keep the original order. Teacher previews are not shuffled.</p>
+                        <p id="randomizeQuestionsHelp" class="text-gray-400 text-sm">Each student sees the questions in their own (stable) order. Only questions move; text, images and videos stay where you placed them, and questions shuffle within their own section (and within a Passage + Questions group). Your dashboard and deadlines keep the original order. Teacher previews are not shuffled.</p>
                     </div>
                 </div>
             </div>
@@ -570,6 +570,7 @@
                     <button onclick="addBlock('youtube')" class="bg-red-700 hover:bg-red-600 text-white font-bold py-2 px-4 rounded-lg text-sm">+ Add YouTube</button>
                     <button onclick="addBlock('iframe')" class="bg-indigo-700 hover:bg-indigo-600 text-white font-bold py-2 px-4 rounded-lg text-sm">+ Add Embed</button>
                     <button onclick="addBlock('question')" class="bg-green-700 hover:bg-green-600 text-white font-bold py-2 px-4 rounded-lg text-sm">+ Add Question</button>
+                    <button onclick="addBlock('section')" class="bg-amber-700 hover:bg-amber-600 text-white font-bold py-2 px-4 rounded-lg text-sm" title="Start a new section. Students see one section at a time.">+ Add Section</button>
                     <button onclick="addSplitGroup()" class="bg-cyan-700 hover:bg-cyan-600 text-white font-bold py-2 px-4 rounded-lg text-sm" title="Passage/image on the left, questions on the right. Each side scrolls independently for students.">+ Add Passage + Questions</button>
                 </div>
             </div>
@@ -643,6 +644,7 @@
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">- List / 1. List</td><td class="py-1">Bulleted or numbered lists</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">$$a^2 + b^2 = c^2$$</td><td class="py-1">Math (LaTeX)</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| Col 1 | Col 2 |</td><td class="py-1">Tables (simple pipes)</td></tr>
+                        <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">:::section Title<br>:::section Title | unlock:teacher<br>:::section Title | unlock:score:80</td><td class="py-1">Starts a new section; students see one section at a time. <span class="font-mono">unlock:teacher</span> keeps it closed until you open it per class on the Dashboard; <span class="font-mono">unlock:score:80</span> opens it once the previous section's score reaches 80%. Text before the first section becomes an always-open intro section.</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">---</td><td class="py-1">Horizontal divider</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">![alt](url)</td><td class="py-1">Image block</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: text]</td><td class="py-1">Open text question</td></tr>
@@ -1213,6 +1215,8 @@ Reading level: [GRADE LEVEL]</p>
                 block = { id: genId('b'), type: 'youtube', url: '' };
             } else if (type === 'iframe') {
                 block = { id: genId('b'), type: 'iframe', url: '' };
+            } else if (type === 'section') {
+                block = { id: genId('s'), type: 'section', title: '', unlock: 'open' };
             } else if (type === 'question') {
                 block = { id: genId('q'), type: 'question', prompt: '', questionType: 'text', points: 100, inlineChecker: null };
             }
@@ -1268,6 +1272,7 @@ Reading level: [GRADE LEVEL]</p>
             const title = block.splitGroup
                 ? 'Remove from the passage/questions split'
                 : 'Join the split group of the neighboring block';
+            if (block.type === 'section') return '';
             return `<button onclick="toggleBlockSplit('${block.id}')" class="text-xs bg-cyan-800 hover:bg-cyan-700 text-white px-2 py-1 rounded" title="${title}">${label}</button>`;
         }
 
@@ -1298,6 +1303,14 @@ Reading level: [GRADE LEVEL]</p>
             [blocks[idx], blocks[newIdx]] = [blocks[newIdx], blocks[idx]];
             renderBlocks();
             renumberQuestionBlocks();
+        }
+
+        function updateSectionUnlock(id, value) {
+            const block = blocks.find(b => b.id === id);
+            if (!block) return;
+            block.unlock = value;
+            if (value === 'score' && !Number.isFinite(block.minScore)) block.minScore = 70;
+            renderBlocks();
         }
 
         function updateBlockField(id, field, value) {
@@ -1424,7 +1437,7 @@ Reading level: [GRADE LEVEL]</p>
                 if (block.type === 'question') card.id = `q-block-${block.id}`;
 
                 let innerHTML = '';
-                const baseLabel = block.type === 'text' ? '📝 Text' : block.type === 'image' ? '🖼️ Image' : '❓ Question';
+                const baseLabel = block.type === 'text' ? '📝 Text' : block.type === 'image' ? '🖼️ Image' : block.type === 'section' ? '📑 Section' : '❓ Question';
                 const typeLabel = block.splitGroup
                     ? `${baseLabel} <span class="ml-2 text-xs text-cyan-300 font-normal">${block.type === 'question' ? '→ right pane' : '→ left pane (scrolls)'}</span>`
                     : baseLabel;
@@ -1516,6 +1529,26 @@ Reading level: [GRADE LEVEL]</p>
                             value="${escapeHtml(block.options || '')}" placeholder="e.g. 600"
                             class="w-full p-2 bg-gray-700 rounded border border-gray-600 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500">
                         <div id="embed-preview-${block.id}">${block.url ? window.BlankRenderer.renderIframe(block.url, block.options) : ''}</div>
+                    </div>`;
+                } else if (block.type === 'section') {
+                    const unlock = block.unlock || 'open';
+                    innerHTML += `
+                    <div class="space-y-2">
+                        <p class="text-xs text-gray-400">Students see one section at a time. Everything after this block, up to the next section, belongs to it. The first section is always open.</p>
+                        <label class="text-xs text-gray-400">Section title</label>
+                        <input type="text" oninput="updateBlockField('${block.id}', 'title', this.value)"
+                            value="${escapeHtml(block.title || '')}" placeholder="e.g. Warm-up"
+                            class="w-full p-2 bg-gray-700 rounded border border-gray-600 text-sm focus:outline-none focus:ring-2 focus:ring-yellow-500">
+                        <label class="text-xs text-gray-400">Who can enter this section</label>
+                        <select onchange="updateSectionUnlock('${block.id}', this.value)" class="w-full p-2 bg-gray-700 rounded border border-gray-600 text-sm">
+                            <option value="open" ${unlock === 'open' ? 'selected' : ''}>Open to everyone</option>
+                            <option value="score" ${unlock === 'score' ? 'selected' : ''}>Locked until the previous section's score is reached</option>
+                            <option value="teacher" ${unlock === 'teacher' ? 'selected' : ''}>Locked until I open it (Dashboard → Section Access)</option>
+                        </select>
+                        ${unlock === 'score' ? `<label class="text-xs text-gray-400">Minimum score on the previous section (%)</label>
+                        <input type="number" min="0" max="100" value="${Number.isFinite(block.minScore) ? block.minScore : 70}"
+                            oninput="updateBlockField('${block.id}', 'minScore', Math.min(100, Math.max(0, Number(this.value) || 0)))"
+                            class="w-32 p-2 bg-gray-700 rounded border border-gray-600 text-sm">` : ''}
                     </div>`;
                 } else if (block.type === 'question') {
                     innerHTML += renderQuestionCard(block);
