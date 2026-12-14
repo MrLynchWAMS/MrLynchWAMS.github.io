@@ -566,6 +566,12 @@
             .blank-split-ref, .blank-split-q { max-height: calc(100vh - 6rem); overflow-y: auto; position: sticky; top: 1rem; }
             .blank-split-q { padding-right: 0.25rem; }
         }
+        /* Blank assignments: sections (one visible at a time) */
+        .blank-section { display: block; }
+        .blank-section > * + * { margin-top: 1.5rem; }
+        .blank-stepper-btn { font-size: 0.8rem; padding: 0.35rem 0.75rem; border-radius: 9999px; border: 1px solid #4b5563; color: #d1d5db; background: #1f2937; }
+        .blank-stepper-btn.active { background: #facc15; color: #111827; border-color: #facc15; font-weight: 700; }
+        .blank-stepper-btn.locked { opacity: 0.6; cursor: not-allowed; }
         /* Cross-out (eliminate) distractors on choice / multiselect questions */
         .choice-crossout-btn { margin-left: auto; flex-shrink: 0; font-size: 0.75rem; line-height: 1; padding: 0.25rem 0.5rem; border-radius: 0.375rem; border: 1px solid #4b5563; color: #9ca3af; background: transparent; cursor: pointer; }
         .choice-crossout-btn:hover { color: #fff; border-color: #9ca3af; }
@@ -1148,6 +1154,7 @@
 
                     if (userProfile) {
                         evaluateAccess();
+                        if (assignmentData.type === 'blank') refreshBlankSectionNav();
                     }
                 }, err => {
                     console.error("Assignment listener error:", err);
@@ -4173,6 +4180,117 @@
             });
         }
 
+        // ---- Sections: a section block starts a new section; students see one at a time. ----
+        let blankCurrentSection = 0;
+
+        function getBlankSections() {
+            const blocks = assignmentData.blocks || [];
+            if (!blocks.some(b => b.type === 'section')) return [];
+            const secs = [];
+            let cur = null, qi = 0;
+            const start = b => {
+                cur = { id: b.id, title: b.title || `Section ${secs.length + 1}`, unlock: b.unlock || 'open', minScore: b.minScore, qIdxs: [], qPoints: [], blockIds: [] };
+                secs.push(cur);
+            };
+            blocks.forEach(b => {
+                if (b.type === 'section') { start(b); return; }
+                if (!cur) start({ id: '__intro', title: 'Introduction', unlock: 'open' });
+                cur.blockIds.push(b.id);
+                if (b.type === 'question') { cur.qIdxs.push(qi++); cur.qPoints.push(b.points || 100); }
+            });
+            return secs;
+        }
+
+        function blankSectionPercent(sec) {
+            const total = sec.qPoints.reduce((a, b) => a + b, 0);
+            if (!total) return 100;
+            const earned = sec.qIdxs.reduce((a, qi, k) => a + Math.min(sec.qPoints[k], Math.max(0, Number(slideStates[qi]?.score) || 0)), 0);
+            return Math.round((earned / total) * 100);
+        }
+
+        // Returns '' when open, otherwise a message explaining why the section is locked.
+        function blankSectionLockReason(i, secs) {
+            if (userProfile?.isTeacher || userProfile?.class === 'Teacher') return '';
+            const sec = secs[i];
+            if (!sec || i === 0) return '';
+            const status = assignmentData.sectionStatus?.[userProfile?.class]?.[sec.id];
+            if (status === 'open') return '';
+            if (status === 'closed' || sec.unlock === 'teacher') return 'Your teacher has not opened this section yet.';
+            if (sec.unlock === 'score') {
+                const min = Number.isFinite(sec.minScore) ? sec.minScore : 70;
+                const pct = blankSectionPercent(secs[i - 1]);
+                if (pct < min) {
+                    return `Score at least ${min}% on "${secs[i - 1].title}" to unlock this section` + (shouldHideScoreFeedback() ? '.' : ` (currently ${pct}%).`);
+                }
+            }
+            return '';
+        }
+
+        function isBlankBlockInLockedSection(blockId) {
+            const secs = getBlankSections();
+            const i = secs.findIndex(sec => sec.blockIds.includes(blockId));
+            return i >= 0 && !!blankSectionLockReason(i, secs);
+        }
+
+        function goToBlankSection(i) {
+            const secs = getBlankSections();
+            if (!secs[i]) return;
+            const reason = blankSectionLockReason(i, secs);
+            if (reason) { showToast(reason, { color: 'yellow' }); return; }
+            blankCurrentSection = i;
+            refreshBlankSectionNav();
+            document.getElementById('blank-student-content')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+
+        function refreshBlankSectionNav() {
+            const container = document.getElementById('blank-student-blocks');
+            const secs = getBlankSections();
+            if (!container || !secs.length || !container.querySelector('.blank-section')) return;
+            const reasons = secs.map((_, i) => blankSectionLockReason(i, secs));
+            if (blankCurrentSection >= secs.length) blankCurrentSection = secs.length - 1;
+            const cur = blankCurrentSection;
+            const showing = reasons[cur] ? -1 : cur;
+
+            container.querySelectorAll('.blank-section').forEach(el => {
+                const i = Number(el.dataset.sectionIdx);
+                el.classList.toggle('hidden', i !== showing);
+                // Only re-enable controls that this function disabled, so submit/deadline locks stay intact.
+                el.querySelectorAll('input, textarea, .blank-check-btn').forEach(ctl => {
+                    if (reasons[i]) {
+                        if (!ctl.disabled) { ctl.disabled = true; ctl.dataset.secDisabled = '1'; }
+                    } else if (ctl.dataset.secDisabled) {
+                        ctl.disabled = false;
+                        delete ctl.dataset.secDisabled;
+                    }
+                });
+                const foot = el.querySelector('.blank-section-foot');
+                if (foot) {
+                    const prev = i > 0 ? `<button type="button" onclick="goToBlankSection(${i - 1})" class="blank-stepper-btn">← ${renderer_escape(secs[i - 1].title)}</button>` : '<span></span>';
+                    let next = '<span></span>';
+                    if (i < secs.length - 1) {
+                        const r = reasons[i + 1];
+                        next = `<div class="text-right"><button type="button" onclick="goToBlankSection(${i + 1})" class="blank-stepper-btn ${r ? 'locked' : 'active'}">${r ? '🔒 ' : ''}${renderer_escape(secs[i + 1].title)} →</button>${r ? `<p class="text-xs text-gray-400 mt-1">${renderer_escape(r)}</p>` : ''}</div>`;
+                    }
+                    foot.innerHTML = prev + next;
+                }
+            });
+
+            const stepper = document.getElementById('blank-section-stepper');
+            if (stepper) {
+                stepper.innerHTML = secs.map((sec, i) => {
+                    const done = sec.qIdxs.length > 0 && sec.qIdxs.every(qi => slideStates[qi] && slideStates[qi].score !== undefined);
+                    const icon = reasons[i] ? '🔒 ' : done ? '✓ ' : '';
+                    return `<button type="button" onclick="goToBlankSection(${i})" class="blank-stepper-btn ${i === cur ? 'active' : ''} ${reasons[i] ? 'locked' : ''}" ${i === cur ? 'aria-current="step"' : ''}>${icon}${renderer_escape(sec.title)}</button>`;
+                }).join('');
+            }
+            const lockedPanel = document.getElementById('blank-section-locked');
+            if (lockedPanel) {
+                lockedPanel.classList.toggle('hidden', showing !== -1);
+                lockedPanel.textContent = reasons[cur] ? `🔒 ${secs[cur].title}: ${reasons[cur]}` : '';
+            }
+        }
+        function renderer_escape(str) { return window.BlankRenderer.escapeHtml(str); }
+
         // Optional per-student question shuffle. Only question blocks move (among question slots of
         // their own split group); passages/text stay put. Scoring keys always use the original index.
         function blankShuffleSeed(str) {
@@ -4185,7 +4303,11 @@
             let seed = blankShuffleSeed(`${assignmentData.id}|${userProfile?.email || ''}`);
             const rand = () => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return seed / 4294967296; };
             const slots = {};
-            blocks.forEach((b, i) => { if (b.type === 'question') (slots[b.splitGroup || ''] = slots[b.splitGroup || ''] || []).push(i); });
+            let secNo = 0;
+            blocks.forEach((b, i) => {
+                if (b.type === 'section') { secNo++; return; }
+                if (b.type === 'question') { const k = `${secNo}|${b.splitGroup || ''}`; (slots[k] = slots[k] || []).push(i); }
+            });
             const out = blocks.slice();
             Object.values(slots).forEach(pos => {
                 const qs = pos.map(i => blocks[i]);
@@ -4241,7 +4363,22 @@
 
             blankDisplayNumbers = {};
             let displayCount = 0;
+            const sectionList = getBlankSections();
+            let curSec = -1;
+            const closeSection = () => {
+                if (curSec < 0) return;
+                closeSplitGroup();
+                html += `<div class="blank-section-foot flex justify-between items-start gap-4 pt-4"></div></section>`;
+            };
+            const openSection = () => {
+                curSec++;
+                html += `<section class="blank-section ${curSec === Math.min(blankCurrentSection, sectionList.length - 1) ? '' : 'hidden'}" data-section-idx="${curSec}" aria-label="${renderer.escapeHtml(sectionList[curSec]?.title || '')}">`;
+            };
             blankDisplayBlocks(blocks, isTeacher).forEach(block => {
+                if (sectionList.length) {
+                    if (block.type === 'section') { closeSplitGroup(); closeSection(); openSection(); return; }
+                    if (curSec < 0) openSection();
+                }
                 const blockGroup = block.splitGroup || null;
                 if (blockGroup !== openGroup) {
                     closeSplitGroup();
@@ -4403,8 +4540,14 @@
                 }
             });
             closeSplitGroup();
+            if (sectionList.length) {
+                closeSection();
+                html = `<div id="blank-section-stepper" class="flex flex-wrap gap-2 justify-center" role="navigation" aria-label="Sections"></div>
+                    <div id="blank-section-locked" class="hidden bg-gray-800 border border-gray-600 rounded-lg p-6 text-center text-gray-300"></div>` + html;
+            }
 
             container.innerHTML = html;
+            refreshBlankSectionNav();
             renderer.renderMathContent(container);
             blocks.forEach(b => { if (b.type === 'question' && (b.questionType === 'choice' || b.questionType === 'multiselect')) applyCrossOut(b.id); });
 
@@ -4537,6 +4680,10 @@
             const questionBlocks = blocks.filter(b => b.type === 'question');
             const block = questionBlocks[qIndex];
             if (!block || block.id !== blockId) return;
+            if (isBlankBlockInLockedSection(blockId)) {
+                showToast("This section is locked.", { color: 'red' });
+                return;
+            }
 
             // Per-question deadline check
             const qDl = block.questionDeadline;
@@ -4760,6 +4907,7 @@
             }
 
             slideStates[qIndex] = { answer: String(studentAnswer), score: score };
+            refreshBlankSectionNav();
 
             // Save to Firestore
             try {

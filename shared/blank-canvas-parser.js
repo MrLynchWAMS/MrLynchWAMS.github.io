@@ -392,9 +392,40 @@
             splitStart = -1;
         }
 
+        // :::section Title | unlock:teacher | unlock:score:80  starts a new section (ids are
+        // preserved by title so teacher open/closed state survives canvas edits).
+        const sectionQueue = existingBlocks.filter(b => b.type === 'section');
+        const claimedSections = new Set();
+
+        function parseSectionLine(rest) {
+            const parts = rest.split('|').map(p => p.trim());
+            const block = { id: null, type: 'section', title: parts[0] || '', unlock: 'open' };
+            parts.slice(1).forEach(p => {
+                const m = p.match(/^unlock\s*:\s*(open|teacher|score)(?:\s*:\s*(\d+(?:\.\d+)?))?$/i);
+                if (!m) { warnings.push(`Unrecognized section option "${p}".`); return; }
+                block.unlock = m[1].toLowerCase();
+                if (block.unlock === 'score') {
+                    const n = m[2] !== undefined ? Number(m[2]) : 70;
+                    block.minScore = Math.min(100, Math.max(0, n));
+                    if (m[2] === undefined) warnings.push(`Section "${block.title}": unlock:score needs a percentage (e.g. unlock:score:80). Using 70.`);
+                }
+            });
+            const match = sectionQueue.find(b => !claimedSections.has(b.id) && (b.title || '').trim().toLowerCase() === block.title.toLowerCase());
+            if (match) claimedSections.add(match.id);
+            block.id = match ? match.id : genId('s');
+            return block;
+        }
+
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
 
+            const secMatch = line.match(/^\s*:::section\b(.*)$/i);
+            if (secMatch) {
+                if (splitStart >= 0) closeSplit();
+                flushText();
+                blocks.push(parseSectionLine(secMatch[1]));
+                continue;
+            }
             if (/^\s*:::split\s*$/i.test(line)) {
                 if (splitStart >= 0) closeSplit();
                 flushText();
@@ -611,7 +642,12 @@
             if (block.splitGroup && block.splitGroup !== (blocks[bi - 1] || {}).splitGroup) {
                 lines.push(':::split');
             }
-            if (block.type === 'text') {
+            if (block.type === 'section') {
+                let tag = `:::section ${(block.title || '').replace(/[\r\n|]+/g, ' ').trim()}`;
+                if (block.unlock === 'teacher') tag += ' | unlock:teacher';
+                else if (block.unlock === 'score') tag += ` | unlock:score:${Number.isFinite(block.minScore) ? block.minScore : 70}`;
+                lines.push(tag.trimEnd());
+            } else if (block.type === 'text') {
                 if (block.content === '<hr>') {
                     lines.push('---');
                 } else {
