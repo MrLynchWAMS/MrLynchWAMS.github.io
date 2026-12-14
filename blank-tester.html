@@ -197,7 +197,7 @@
                         const rights = [...block.pairs.map(p => p.right), ...(block.distractors || [])];
                         inputHTML = `<div class="space-y-2 mt-2" id="q-input-${block.id}">` + block.pairs.map((pair, pi) =>
                             `<div class="flex items-center gap-2"><span class="w-1/2">${renderer.escapeHtml(pair.left)}</span>
-                            <select data-match-block="${block.id}" class="w-1/2 p-2 bg-gray-700 rounded border border-gray-600"><option value="">— choose —</option>${rights.map((r, ri) => `<option value="${ri}">${renderer.escapeHtml(r)}</option>`).join('')}</select></div>`).join('') + `</div>`;
+                            <select data-match-block="${block.id}" onchange="const all=[...document.querySelectorAll('select[data-match-block=&quot;${block.id}&quot;]')];all.forEach(x=>[...x.options].forEach(o=>o.disabled=o.value!==''&&o.value!==x.value&&all.some(y=>y.value===o.value)))" class="w-1/2 p-2 bg-gray-700 rounded border border-gray-600"><option value="">— choose —</option>${rights.map((r, ri) => `<option value="${ri}">${renderer.escapeHtml(r)}</option>`).join('')}</select></div>`).join('') + `</div>`;
                     } else if (block.questionType === 'multiselect' && block.choices && block.choices.length > 0) {
                         inputHTML = `<div class="space-y-2 mt-2" id="q-input-${block.id}">`;
                         block.choices.forEach((choice, ci) => {
