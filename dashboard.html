@@ -1539,6 +1539,10 @@
             const funcEntry = dataToUse.checkerFunctions?.[checkerKey] ?? dataToUse.checkerFunctions?.[`calc${slideIndex + 1}`];
             const funcString = funcEntry ? (typeof funcEntry === 'object' ? funcEntry.code : funcEntry) : null;
 
+            if (dataToUse.type === 'blank' && questionBlock?.questionType === 'matching') {
+                return window.BlankRenderer.evaluateMatching(questionBlock, submission.answer);
+            }
+
             if (dataToUse.type === 'blank' && ['choice', 'multiselect'].includes(questionBlock?.questionType)) {
                 return window.BlankRenderer.scoreChoice(questionBlock, submission.answer, funcEntry, {
                     userProfile: { name: submission.studentName, email: submission.studentEmail },
@@ -1634,7 +1638,7 @@
                 const data = getAssignmentDataFor(sub.assignmentId);
                 if (!data || data.type !== 'blank' || !window.Similarity) return null;
                 const block = (data.blocks || []).filter(b => b.type === 'question')[sub.slideIndex];
-                if (!block || ['choice', 'multiselect', 'number'].includes(block.questionType)) return null;
+                if (!block || ['choice', 'multiselect', 'matching', 'number'].includes(block.questionType)) return null;
                 if (block.integrityOverride?.enabled && block.integrityOverride.allowCopy) return null;
                 const passages = (data.blocks || []).filter(b => b.type === 'text' && b.content && b.content !== '<hr>').map(b => window.Similarity.stripMarkup(b.content));
                 const words = window.Similarity.wordCount(sub.answer);

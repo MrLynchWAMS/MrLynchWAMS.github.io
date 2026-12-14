@@ -95,3 +95,33 @@ test('editor save preserves custom checkers instead of replacing them with auto 
     assert.equal(saveCheckers([block], { q1: entry }, context.window).q1, entry);
     assert.equal(saveCheckers([block], { q1: { mode: 'auto', code: 'outdated' } }, context.window).q1.mode, 'auto');
 });
+
+test('matching scores all-or-nothing by default and partially on request', () => {
+    const block = { id: 'm', type: 'question', questionType: 'matching', points: 100, pairs: [{ left: 'a', right: 'x' }, { left: 'b', right: 'y' }, { left: 'c', right: 'z' }, { left: 'd', right: 'w' }] };
+    assert.equal(renderer.evaluateMatching(block, '0,1,2,3'), 100);
+    assert.equal(renderer.evaluateMatching(block, '0,1,2,'), 0);
+    assert.equal(renderer.evaluateMatching(block, '0,1,4,'), 0);
+    assert.equal(renderer.evaluateMatching({ ...block, scoringMode: 'partial' }, '0,1,4,'), 50);
+    assert.equal(renderer.evaluateMatching({ ...block, scoringMode: 'partial' }, ''), 0);
+});
+
+test('matching canvas syntax parses pairs and distractors and round-trips', () => {
+    const { parseCanvasToBlocks, serializeBlocksToCanvas } = context.window;
+    const md = '## Match the capital\n[q: matching | Paris = France, Tokyo = Japan, = Spain | scoring:partial | 50pts]';
+    const { blocks, warnings } = parseCanvasToBlocks(md, []);
+    assert.equal(warnings.length, 0);
+    const q = blocks[0];
+    assert.equal(q.questionType, 'matching');
+    assert.equal(JSON.stringify(q.pairs), JSON.stringify([{ left: 'Paris', right: 'France' }, { left: 'Tokyo', right: 'Japan' }]));
+    assert.equal(JSON.stringify(q.distractors), JSON.stringify(['Spain']));
+    assert.equal(q.scoringMode, 'partial');
+    assert.equal(q.points, 50);
+    const again = parseCanvasToBlocks(serializeBlocksToCanvas(blocks), blocks).blocks[0];
+    assert.equal(JSON.stringify([again.pairs, again.distractors, again.scoringMode, again.points]), JSON.stringify([q.pairs, q.distractors, q.scoringMode, q.points]));
+    assert.equal(again.id, q.id);
+
+    const commas = { ...q, pairs: [{ left: 'Paris, TX', right: 'USA' }, { left: 'Rome', right: 'Italy' }] };
+    const back = parseCanvasToBlocks(serializeBlocksToCanvas([commas]), [commas]).blocks[0];
+    assert.equal(back.pairs[0].left, 'Paris, TX');
+    assert.equal(parseCanvasToBlocks('## Q\n[q: matching | A = B]', []).warnings.length, 1);
+});

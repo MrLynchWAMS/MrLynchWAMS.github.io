@@ -193,6 +193,11 @@
                             </label>`;
                         });
                         inputHTML += `</div>`;
+                    } else if (block.questionType === 'matching' && block.pairs && block.pairs.length > 0) {
+                        const rights = [...block.pairs.map(p => p.right), ...(block.distractors || [])];
+                        inputHTML = `<div class="space-y-2 mt-2" id="q-input-${block.id}">` + block.pairs.map((pair, pi) =>
+                            `<div class="flex items-center gap-2"><span class="w-1/2">${renderer.escapeHtml(pair.left)}</span>
+                            <select data-match-block="${block.id}" class="w-1/2 p-2 bg-gray-700 rounded border border-gray-600"><option value="">— choose —</option>${rights.map((r, ri) => `<option value="${ri}">${renderer.escapeHtml(r)}</option>`).join('')}</select></div>`).join('') + `</div>`;
                     } else if (block.questionType === 'multiselect' && block.choices && block.choices.length > 0) {
                         inputHTML = `<div class="space-y-2 mt-2" id="q-input-${block.id}">`;
                         block.choices.forEach((choice, ci) => {
@@ -234,6 +239,8 @@
             if (block.questionType === 'choice') {
                 const checked = document.querySelector(`input[name="choice-${blockId}"]:checked`);
                 studentAnswer = checked ? checked.value : '';
+            } else if (block.questionType === 'matching') {
+                studentAnswer = Array.from(document.querySelectorAll(`select[data-match-block="${blockId}"]`)).map(el => el.value).join(',');
             } else if (block.questionType === 'multiselect') {
                 studentAnswer = Array.from(document.querySelectorAll(`input[name="multi-${blockId}"]:checked`)).map(el => el.value).join(',');
             } else {
@@ -243,6 +250,8 @@
             let score = 0;
             if (block.questionType === 'choice') {
                 score = (parseInt(studentAnswer) === block.correctChoiceIndex) ? (block.points || 100) : 0;
+            } else if (block.questionType === 'matching') {
+                score = window.BlankRenderer.evaluateMatching(block, studentAnswer);
             } else if (block.questionType === 'multiselect') {
                 score = window.BlankRenderer.evaluateMultiselect(block, studentAnswer);
             } else if (block.inlineChecker) {

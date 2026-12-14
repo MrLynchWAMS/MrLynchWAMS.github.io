@@ -242,6 +242,8 @@
             let choices = null;
             let correctChoiceIndex = null;
             let correctChoiceIndexes = null;
+            let pairs = null;
+            let distractors = null;
             let scoringMode = 'all-or-nothing';
             let points = 100;
             let weight;
@@ -336,6 +338,29 @@
                     warnings.push(`Multiple choice question has no choices: "${promptRaw}". Treating as text.`);
                     questionType = 'text';
                 }
+            } else if (typePart === 'matching') {
+                questionType = 'matching';
+                pairs = [];
+                distractors = [];
+                if (configParts.length > 0) {
+                    const cfg = configParts[0];
+                    cfg.split(cfg.includes(';') ? ';' : ',').forEach(raw => {
+                        if (!raw.trim()) return;
+                        const eq = raw.indexOf('=');
+                        if (eq < 0) { warnings.push(`Matching item "${raw.trim()}" needs "left = right": "${promptRaw}"`); return; }
+                        const left = raw.slice(0, eq).trim();
+                        const right = raw.slice(eq + 1).trim();
+                        if (!right) return;
+                        // "= text" with nothing on the left is an extra wrong answer (distractor)
+                        if (left) pairs.push({ left, right }); else distractors.push(right);
+                    });
+                }
+                if (pairs.length < 2) {
+                    warnings.push(`Matching question needs at least two "left = right" pairs: "${promptRaw}". Treating as text.`);
+                    questionType = 'text';
+                    pairs = null;
+                    distractors = null;
+                }
             } else if (typePart === 'multiselect') {
                 questionType = 'multiselect';
                 if (configParts.length > 0) {
@@ -369,7 +394,7 @@
                 Object.keys(integrityOverride).forEach(k => delete integrityOverride[k]);
             }
 
-            return { questionType, inlineChecker, choices, correctChoiceIndex, correctChoiceIndexes, scoringMode, points, weight, attemptOverrides, integrityOverride };
+            return { questionType, inlineChecker, choices, correctChoiceIndex, correctChoiceIndexes, pairs, distractors, scoringMode, points, weight, attemptOverrides, integrityOverride };
         }
 
         function addQuestion(promptRaw, parsed) {
@@ -590,6 +615,11 @@
             block.correctChoiceIndexes = correctChoiceIndexes || [0];
             block.scoringMode = scoringMode === 'partial' ? 'partial' : 'all-or-nothing';
         }
+        if (questionType === 'matching' && parsed.pairs) {
+            block.pairs = parsed.pairs;
+            block.distractors = parsed.distractors || [];
+            block.scoringMode = scoringMode === 'partial' ? 'partial' : 'all-or-nothing';
+        }
         return block;
     }
 
@@ -598,7 +628,7 @@
     // structured-only data and must survive a structured -> canvas -> structured round trip.
     const CANVAS_MANAGED_FIELDS = new Set([
         'id', 'type', 'prompt', 'questionType', 'points', 'inlineChecker', 'attemptOverrides',
-        'choices', 'correctChoiceIndex', 'correctChoiceIndexes', 'scoringMode', 'integrityOverride', 'weight'
+        'choices', 'correctChoiceIndex', 'correctChoiceIndexes', 'pairs', 'distractors', 'scoringMode', 'integrityOverride', 'weight'
     ]);
 
     function carryOverStructuredFields(block, existing, parsed) {
@@ -690,6 +720,13 @@
                 return `${letter}. ${c}${star}`;
             }).join(', ');
             qTag = `[q: choice | ${choicesStr}`;
+        } else if (block.questionType === 'matching' && Array.isArray(block.pairs) && block.pairs.length) {
+            const clean = s => String(s || '').replace(/[|;\r\n]+/g, ' ').trim();
+            const items = block.pairs.map(p => `${clean(p.left).replace(/=/g, '-')} = ${clean(p.right)}`)
+                .concat((block.distractors || []).map(d => `= ${clean(d)}`));
+            const sep = items.some(x => x.includes(',')) ? '; ' : ', ';
+            qTag = `[q: matching | ${items.join(sep)}`;
+            if (block.scoringMode === 'partial') qTag += ' | scoring:partial';
         } else if (block.questionType === 'multiselect' && block.choices && block.choices.length > 0) {
             const letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
             const correct = Array.isArray(block.correctChoiceIndexes) ? block.correctChoiceIndexes : [];
@@ -755,7 +792,7 @@
                 lastHeadingLineIdx = -1;
                 const inner = qTagMatch[1].trim();
                 const typePart = inner.split('|')[0].trim().toLowerCase();
-                if (!['text', 'number', 'choice', 'multiselect'].includes(typePart)) {
+                if (!['text', 'number', 'choice', 'multiselect', 'matching'].includes(typePart)) {
                     warnings.push(`Line ${i + 1}: Unrecognized question type "${typePart}".`);
                 }
                 const integrityWarnings = [];

@@ -150,6 +150,23 @@
         return (right === correct.length && wrong === 0) ? points : 0;
     }
 
+    /**
+     * Scores a matching question. Right-hand options are numbered pairs first, then distractors,
+     * so pair i is correct when the student picked option i. The answer is a comma-separated list
+     * with one option index per left item, in order (blank = not matched), e.g. "1,0,,2".
+     * - all-or-nothing (default): full points only if every pair is right.
+     * - partial: points × (correct pairs ÷ total pairs).
+     */
+    function evaluateMatching(block, studentAnswer) {
+        const points = block.points || 100;
+        const pairs = Array.isArray(block.pairs) ? block.pairs : [];
+        if (!pairs.length) return 0;
+        const raw = Array.isArray(studentAnswer) ? studentAnswer : String(studentAnswer == null ? '' : studentAnswer).split(',');
+        const right = pairs.filter((_, i) => String(raw[i] == null ? '' : raw[i]).trim() === String(i)).length;
+        if (block.scoringMode === 'partial') return Math.round(points * right / pairs.length);
+        return right === pairs.length ? points : 0;
+    }
+
     function validateChoiceGrading(block, checkerEntry) {
         const grading = block.choiceGrading || {};
         const mode = grading.mode || 'builtin';
@@ -257,6 +274,7 @@
         renderMathContent,
         evaluateInlineChecker,
         evaluateMultiselect,
+        evaluateMatching,
         validateChoiceGrading,
         scoreChoice,
         renderYoutube,

@@ -2739,6 +2739,11 @@
                         if (multi) {
                             slideStates[qi] = { ...(slideStates[qi] || {}), answer: multi };
                         }
+                    } else if (block.questionType === 'matching') {
+                        const matched = readBlankMatchingAnswer(block.id);
+                        if (matched) {
+                            slideStates[qi] = { ...(slideStates[qi] || {}), answer: matched };
+                        }
                     } else {
                         const el = document.getElementById(`blank-q-input-${block.id}`);
                         if (el && String(el.value).trim()) {
@@ -4109,6 +4114,26 @@
                 .join(',');
         }
 
+        // Matching answers are stored as one right-hand option index per left item, e.g. "1,0,,2"
+        // (blank = not matched). Returns '' when nothing has been matched yet.
+        function readBlankMatchingAnswer(blockId) {
+            const vals = Array.from(document.querySelectorAll(`select[data-match-block="${blockId}"]`)).map(el => el.value);
+            return vals.some(v => v !== '') ? vals.join(',') : '';
+        }
+
+        // Right-hand options are shown in a stable per-student order so list order never reveals the answer.
+        function blankMatchingOptionOrder(block) {
+            const total = (block.pairs || []).length + (block.distractors || []).length;
+            const order = Array.from({ length: total }, (_, i) => i);
+            let seed = blankShuffleSeed(`${assignmentData.id}|${block.id}|${userProfile?.email || ''}`);
+            for (let i = order.length - 1; i > 0; i--) {
+                seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+                const j = Math.floor((seed / 4294967296) * (i + 1));
+                [order[i], order[j]] = [order[j], order[i]];
+            }
+            return order;
+        }
+
         function evaluateBlockInlineChecker(checker, studentAnswer) {
             const passed = window.evaluateInlineChecker(checker, studentAnswer, {
                 assignmentData,
@@ -4264,7 +4289,7 @@
                 const i = Number(el.dataset.sectionIdx);
                 el.classList.toggle('hidden', i !== showing);
                 // Only re-enable controls that this function disabled, so submit/deadline locks stay intact.
-                el.querySelectorAll('input, textarea, .blank-check-btn').forEach(ctl => {
+                el.querySelectorAll('input, textarea, select, .blank-check-btn').forEach(ctl => {
                     if (reasons[i]) {
                         if (!ctl.disabled) { ctl.disabled = true; ctl.dataset.secDisabled = '1'; }
                     } else if (ctl.dataset.secDisabled) {
@@ -4486,6 +4511,23 @@
                         });
                         inputHTML += `</div>`;
                         inputHTML += `<span id="blank-q-input-${block.id}" tabindex="-1"></span>`;
+                    } else if (block.questionType === 'matching' && block.pairs && block.pairs.length > 0) {
+                        const saved = String(savedAnswer).split(',');
+                        const rights = [...block.pairs.map(p => p.right), ...(block.distractors || [])];
+                        const order = blankMatchingOptionOrder(block);
+                        inputHTML = `<p class="text-xs text-gray-400 mt-2">Match each item with its partner.</p><div class="space-y-2 mt-1" id="blank-q-choices-${block.id}">`;
+                        block.pairs.forEach((pair, pi) => {
+                            const selId = `blank-q-match-${block.id}-${pi}`;
+                            inputHTML += `<div class="flex flex-col sm:flex-row sm:items-center gap-2 p-2 rounded bg-gray-900/30">
+                                <label for="${selId}" class="sm:w-1/2 text-gray-100">${renderer.escapeHtml(pair.left)}</label>
+                                <select id="${selId}" data-match-block="${block.id}" ${inputDisabled ? 'disabled' : ''}
+                                    class="sm:w-1/2 p-2 bg-gray-700 rounded border border-gray-600 focus:outline-none focus:ring-2 focus:ring-yellow-500">
+                                    <option value="">— choose —</option>
+                                    ${order.map(ri => `<option value="${ri}" ${String(saved[pi] ?? '').trim() === String(ri) ? 'selected' : ''}>${renderer.escapeHtml(rights[ri])}</option>`).join('')}
+                                </select>
+                            </div>`;
+                        });
+                        inputHTML += `</div><span id="blank-q-input-${block.id}" tabindex="-1"></span>`;
                     } else if (block.questionType === 'number') {
                         inputHTML = `<input type="number" id="blank-q-input-${block.id}" value="${renderer.escapeHtml(String(savedAnswer))}"
                             placeholder="Enter a number..."
@@ -4620,7 +4662,7 @@
         // Never throws: an error here must not stop a student from checking their answer.
         function evaluateBlankIntegrity(block, answer) {
             try {
-                if (block.questionType === 'choice' || block.questionType === 'multiselect' || block.questionType === 'number') return null;
+                if (['choice', 'multiselect', 'matching', 'number'].includes(block.questionType)) return null;
                 const sim = window.Similarity;
                 if (!sim) return null;
                 const settings = resolveBlankIntegritySettings(block);
@@ -4724,6 +4766,12 @@
                     showToast("Please select at least one answer first!", { color: 'red' });
                     return;
                 }
+            } else if (block.questionType === 'matching') {
+                studentAnswer = readBlankMatchingAnswer(block.id);
+                if (!studentAnswer) {
+                    showToast("Please match at least one item first!", { color: 'red' });
+                    return;
+                }
             } else {
                 const inputEl = document.getElementById(`blank-q-input-${block.id}`);
                 if (!inputEl || !inputEl.value.trim()) {
@@ -4760,7 +4808,9 @@
 
             // Compute score
             let score = 0;
-            if (block.questionType === 'choice' || block.questionType === 'multiselect') {
+            if (block.questionType === 'matching') {
+                score = renderer.evaluateMatching(block, studentAnswer);
+            } else if (block.questionType === 'choice' || block.questionType === 'multiselect') {
                 try {
                     score = renderer.scoreChoice(block, studentAnswer, checkerFunctionStrings[block.id], {
                         showToast: shouldHideScoreFeedback() ? () => {} : showToast,
@@ -4971,6 +5021,9 @@
             }
             if (block.questionType === 'multiselect' && block.choices && block.choices.length > 0) {
                 return String(readBlankMultiselectAnswer(block.id) || '');
+            }
+            if (block.questionType === 'matching' && block.pairs && block.pairs.length > 0) {
+                return readBlankMatchingAnswer(block.id);
             }
             const el = document.getElementById(`blank-q-input-${block.id}`);
             return el ? String(el.value).trim() : '';
