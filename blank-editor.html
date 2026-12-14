@@ -649,6 +649,7 @@
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">![alt](url)</td><td class="py-1">Image block</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: text]</td><td class="py-1">Open text question</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: choice | A. opt, B. correct* | 100pts]</td><td class="py-1">Multiple choice</td></tr>
+                        <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: matching | Left = Right, Left2 = Right2, = Extra wrong answer | scoring:partial]</td><td class="py-1">Matching (students pick each left item's partner from a dropdown). An empty left side adds an extra wrong answer. Use <span class="font-mono">;</span> between pairs if any text contains a comma. All-or-nothing unless <span class="font-mono">scoring:partial</span></td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">[q: multiselect | A. opt*, B. opt, C. opt* | scoring:partial | 100pts]</td><td class="py-1">Multiple selection (mark each correct answer with *). Scoring is all-or-nothing by default; add <span class="font-mono">scoring:partial</span> for partial credit: (correct picks − wrong picks) ÷ total correct</td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| override:true | maxAttempts:3 | penalty:10</td><td class="py-1">Per-question attempt override (append to any [q: ...] tag). <span class="font-mono">override:true</span> enables the override even when every value is 0 (unlimited attempts, no penalty). Also available: <span class="font-mono">lock:true</span>, <span class="font-mono">retain:false</span>, <span class="font-mono">helpThreshold:N</span></td></tr>
                         <tr class="border-b border-gray-700/50"><td class="py-1 pr-4 font-mono text-yellow-300">| weight:2</td><td class="py-1">How much the question counts toward the overall score (append to any [q: ...] tag). Default is 1; <span class="font-mono">weight:2</span> counts double and <span class="font-mono">weight:0.5</span> counts half. The question itself is still scored out of its points, so leave points at 100 and use weight to make a question matter more or less.</td></tr>
@@ -693,6 +694,7 @@ FORMAT RULES:
    Types:
    - [q: text] (Open text)
    - [q: choice | A. opt, B. correct*, C. opt | 100pts] (Mark correct with *)
+   - [q: matching | Left = Right, Left2 = Right2, = Extra wrong answer | scoring:partial] (optional extra wrong answers start with "="; use ; between pairs if text contains commas)
    - [q: multiselect | A. opt*, B. opt, C. opt* | 100pts] (Mark EVERY correct answer with *; add | scoring:partial for partial credit)
    - [q: number | answer==VALUE | 100pts] (Operators: ==, !=, >, <, between MIN and MAX)
    - [q: text | contains "word" | 100pts]
@@ -1448,7 +1450,7 @@ Reading level: [GRADE LEVEL]</p>
                         <div class="flex gap-2">
                             <button onclick="moveBlock('${block.id}', 'up')" ${idx === 0 ? 'disabled' : ''} class="text-gray-400 hover:text-white disabled:opacity-30 px-2 py-1 rounded text-lg" title="Move Up">▲</button>
                             <button onclick="moveBlock('${block.id}', 'down')" ${idx === blocks.length - 1 ? 'disabled' : ''} class="text-gray-400 hover:text-white disabled:opacity-30 px-2 py-1 rounded text-lg" title="Move Down">▼</button>
-                            <button onclick="toggleCheckerPanel('${block.id}')" class="checker-toggle-btn relative text-xs bg-indigo-700 hover:bg-indigo-600 text-white px-2 py-1 rounded" aria-label="Configure grader for this question">
+                            <button onclick="toggleCheckerPanel('${block.id}')" ${block.questionType === 'matching' ? 'style="display:none"' : ''} class="checker-toggle-btn relative text-xs bg-indigo-700 hover:bg-indigo-600 text-white px-2 py-1 rounded" aria-label="Configure grader for this question">
                                 <span aria-hidden="true">⚙</span> Grader
                                 <span class="checker-dot absolute -top-1 -right-1 w-2 h-2 rounded-full bg-green-400" style="display:none" aria-hidden="true"></span>
                             </button>
@@ -1586,8 +1588,18 @@ Reading level: [GRADE LEVEL]</p>
                             } else {
                                 delete block.correctChoiceIndex;
                             }
+                            if (block.questionType === 'matching') {
+                                if (!Array.isArray(block.pairs) || block.pairs.length < 2) block.pairs = [{ left: '', right: '' }, { left: '', right: '' }, { left: '', right: '' }];
+                                if (!Array.isArray(block.distractors)) block.distractors = [];
+                            } else {
+                                delete block.pairs;
+                                delete block.distractors;
+                            }
                             if (block.questionType === 'multiselect') {
                                 if (!Array.isArray(block.correctChoiceIndexes) || block.correctChoiceIndexes.length === 0) block.correctChoiceIndexes = [0];
+                                if (!block.scoringMode) block.scoringMode = 'all-or-nothing';
+                            } else if (block.questionType === 'matching') {
+                                delete block.correctChoiceIndexes;
                                 if (!block.scoringMode) block.scoringMode = 'all-or-nothing';
                             } else {
                                 delete block.correctChoiceIndexes;
@@ -1718,7 +1730,7 @@ Reading level: [GRADE LEVEL]</p>
             blocks.filter(b => b.type === 'question').forEach(block => {
                 const card = document.getElementById(`q-block-${block.id}`);
                 if (!card) return;
-                const isChoiceType = block.questionType === 'choice' || block.questionType === 'multiselect';
+                const isChoiceType = ['choice', 'multiselect', 'matching'].includes(block.questionType);
                 const hasInline = !!block.inlineChecker;
                 const stored = checkerFunctions[block.id];
                 const hasWidget = stored && (typeof stored === 'object' ? !!stored.code : !!stored);
@@ -1818,6 +1830,7 @@ Reading level: [GRADE LEVEL]</p>
                             <option value="number" ${block.questionType === 'number' ? 'selected' : ''}>Number</option>
                             <option value="choice" ${block.questionType === 'choice' ? 'selected' : ''}>Multiple Choice</option>
                             <option value="multiselect" ${block.questionType === 'multiselect' ? 'selected' : ''}>Multiple Selection</option>
+                            <option value="matching" ${block.questionType === 'matching' ? 'selected' : ''}>Matching</option>
                         </select>
                     </div>
                     <div title="The most this question can award. The overall score still counts every question out of 100, so use Weight to make a question count more or less.">
@@ -1852,6 +1865,33 @@ Reading level: [GRADE LEVEL]</p>
                 html += `<div class="flex gap-2 mt-1">
                     <button onclick="addChoice('${block.id}')" class="text-xs bg-gray-600 hover:bg-gray-500 px-2 py-1 rounded">+ Add Choice</button>
                     <button onclick="removeChoice('${block.id}')" class="text-xs bg-gray-600 hover:bg-gray-500 px-2 py-1 rounded">- Remove Last</button>
+                </div></div>`;
+            } else if (block.questionType === 'matching') {
+                const pairs = block.pairs || [];
+                html += `<div class="space-y-2">
+                    <label class="text-xs text-gray-400 block">Pairs (left item = its correct match). Students see the right-hand side shuffled in a dropdown. Graded automatically.</label>`;
+                pairs.forEach((pair, pi) => {
+                    html += `<div class="flex items-center gap-2">
+                        <input type="text" value="${escapeAttr(pair.left)}" oninput="updateMatchPair('${block.id}', ${pi}, 'left', this.value)" placeholder="Left ${pi + 1}" class="flex-1 p-1 bg-gray-700 border border-gray-600 rounded text-sm">
+                        <span class="text-gray-400">=</span>
+                        <input type="text" value="${escapeAttr(pair.right)}" oninput="updateMatchPair('${block.id}', ${pi}, 'right', this.value)" placeholder="Match ${pi + 1}" class="flex-1 p-1 bg-gray-700 border border-gray-600 rounded text-sm">
+                    </div>`;
+                });
+                html += `<div class="flex gap-2 mt-1">
+                    <button onclick="addMatchPair('${block.id}')" class="text-xs bg-gray-600 hover:bg-gray-500 px-2 py-1 rounded">+ Add Pair</button>
+                    <button onclick="removeMatchPair('${block.id}')" ${pairs.length <= 2 ? 'disabled' : ''} class="text-xs bg-gray-600 hover:bg-gray-500 px-2 py-1 rounded disabled:opacity-40">- Remove Last</button>
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400 block">Extra wrong answers (optional, one per line)</label>
+                    <textarea rows="2" oninput="updateMatchDistractors('${block.id}', this.value)" class="w-full p-1 bg-gray-700 border border-gray-600 rounded text-sm">${escapeHtml((block.distractors || []).join('\n'))}</textarea>
+                </div>
+                <div>
+                    <label class="text-xs text-gray-400">Scoring</label>
+                    <select onchange="updateBlockField('${block.id}', 'scoringMode', this.value)" class="ml-1 p-1 bg-gray-700 border border-gray-600 rounded text-sm">
+                        <option value="all-or-nothing" ${block.scoringMode !== 'partial' ? 'selected' : ''}>All or nothing</option>
+                        <option value="partial" ${block.scoringMode === 'partial' ? 'selected' : ''}>Partial credit</option>
+                    </select>
+                    <span class="text-xs text-gray-500 ml-1">Partial = points × correct pairs ÷ total pairs</span>
                 </div></div>`;
             } else if (block.questionType === 'multiselect') {
                 const choices = block.choices || ['', '', '', ''];
@@ -2189,6 +2229,27 @@ Reading level: [GRADE LEVEL]</p>
             const set = new Set(block.correctChoiceIndexes || []);
             if (checked) set.add(idx); else set.delete(idx);
             block.correctChoiceIndexes = Array.from(set).sort((a, b) => a - b);
+        }
+
+        function updateMatchPair(blockId, idx, side, value) {
+            const block = blocks.find(b => b.id === blockId);
+            if (block && block.pairs && block.pairs[idx]) block.pairs[idx][side] = value;
+        }
+        function updateMatchDistractors(blockId, value) {
+            const block = blocks.find(b => b.id === blockId);
+            if (block) block.distractors = value.split('\n').map(s => s.trim()).filter(Boolean);
+        }
+        function addMatchPair(blockId) {
+            const block = blocks.find(b => b.id === blockId);
+            if (!block) return;
+            (block.pairs = block.pairs || []).push({ left: '', right: '' });
+            renderBlocks();
+        }
+        function removeMatchPair(blockId) {
+            const block = blocks.find(b => b.id === blockId);
+            if (!block || !block.pairs || block.pairs.length <= 2) return;
+            block.pairs.pop();
+            renderBlocks();
         }
 
         function addChoice(blockId) {
