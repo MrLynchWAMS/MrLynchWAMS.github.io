@@ -4121,6 +4121,17 @@
             return vals.some(v => v !== '') ? vals.join(',') : '';
         }
 
+        // Each right-hand option can be used once: options picked in another row are disabled.
+        function refreshBlankMatchingOptions(blockId) {
+            const selects = Array.from(document.querySelectorAll(`select[data-match-block="${blockId}"]`));
+            const used = selects.map(s => s.value);
+            selects.forEach(sel => {
+                Array.from(sel.options).forEach(opt => {
+                    opt.disabled = opt.value !== '' && opt.value !== sel.value && used.includes(opt.value);
+                });
+            });
+        }
+
         // Right-hand options are shown in a stable per-student order so list order never reveals the answer.
         function blankMatchingOptionOrder(block) {
             const total = (block.pairs || []).length + (block.distractors || []).length;
@@ -4520,9 +4531,9 @@
                             const selId = `blank-q-match-${block.id}-${pi}`;
                             inputHTML += `<div class="flex flex-col sm:flex-row sm:items-center gap-2 p-2 rounded bg-gray-900/30">
                                 <label for="${selId}" class="sm:w-1/2 text-gray-100">${renderer.escapeHtml(pair.left)}</label>
-                                <select id="${selId}" data-match-block="${block.id}" ${inputDisabled ? 'disabled' : ''}
+                                <select id="${selId}" data-match-block="${block.id}" onchange="refreshBlankMatchingOptions('${block.id}')" ${inputDisabled ? 'disabled' : ''}
                                     class="sm:w-1/2 p-2 bg-gray-700 rounded border border-gray-600 focus:outline-none focus:ring-2 focus:ring-yellow-500">
-                                    <option value="">— choose —</option>
+                <option value="">— choose —</option>
                                     ${order.map(ri => `<option value="${ri}" ${String(saved[pi] ?? '').trim() === String(ri) ? 'selected' : ''}>${renderer.escapeHtml(rights[ri])}</option>`).join('')}
                                 </select>
                             </div>`;
@@ -4598,6 +4609,7 @@
             }
 
             container.innerHTML = html;
+            blocks.forEach(b => { if (b.type === 'question' && b.questionType === 'matching') refreshBlankMatchingOptions(b.id); });
             refreshBlankSectionNav();
             renderer.renderMathContent(container);
             blocks.forEach(b => { if (b.type === 'question' && (b.questionType === 'choice' || b.questionType === 'multiselect')) applyCrossOut(b.id); });
