@@ -2427,7 +2427,7 @@ Reading level: [GRADE LEVEL]</p>
                         if (list && list.children.length <= 1 && list.innerText.includes('Loading')) loadModificationsStudentList();
                     }, summary: () => [onOff(val('modificationsEnabled').checked, val('modificationsEnabled').checked ? 'On' : 'Off')] },
                     { key: 'aura', icon: '✧', title: 'Aura Rewards', body: 'aura-content', summary: () => {
-                        const n = val('aura-rules-container').children.length;
+                        const n = auraRules.length;
                         return n ? [{ text: `${n} reward rule${n !== 1 ? 's' : ''}`, tone: 'on' }, ...(val('auraOnTime').checked ? [{ text: 'Must be on time', tone: 'warn' }] : [])] : [{ text: 'No rules', tone: 'off' }];
                     } },
                     { key: 'tools', icon: '🧰', title: 'Tools & Features', body: 'tools-content', summary: () => {
