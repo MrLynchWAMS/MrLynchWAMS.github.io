@@ -305,8 +305,11 @@
             </div>
 
             <div id="lessonControlPanel" class="hidden mb-4 p-4 bg-gray-800 rounded-lg border border-purple-900/30">
-                <h2 class="text-xl font-bold text-purple-400 mb-4">Lesson Control Panel</h2>
-                <div id="lessonSectionsList" class="flex flex-wrap gap-4">
+                <div class="flex items-center justify-between cursor-pointer select-none" onclick="toggleLessonPanel()">
+                    <h2 class="text-xl font-bold text-purple-400">Lesson Control Panel</h2>
+                    <span id="lessonPanelChevron" class="text-gray-400 text-sm">▶ Show</span>
+                </div>
+                <div id="lessonSectionsList" class="hidden flex-wrap gap-4 mt-4">
                     <!-- JS populated -->
                 </div>
             </div>
@@ -1131,6 +1134,14 @@
             list.innerHTML = contentHtml;
         }
         
+        function toggleLessonPanel() {
+            const list = document.getElementById('lessonSectionsList');
+            const open = list.classList.contains('hidden');
+            list.classList.toggle('hidden', !open);
+            list.classList.toggle('flex', open);
+            document.getElementById('lessonPanelChevron').textContent = open ? '▼ Hide' : '▶ Show';
+        }
+
         async function toggleSectionOverride(sectionId) {
             if (!activeClass || activeClass === 'All') return;
             const current = assignmentData.manualOverrides?.[activeClass]?.[sectionId] || 'auto';
@@ -1411,9 +1422,9 @@
 
                 tableHtml += `<tr class="hover:bg-gray-700 group">
                 <td class="px-3 py-4 whitespace-nowrap text-sm font-medium text-white sticky-col-1">
-                    <div class="flex items-center justify-between gap-2">
+                    <div class="flex items-center justify-between gap-2 relative">
                         <span class="cursor-pointer hover:text-yellow-400 truncate flex-1" onclick="showStudentSubmissions('${escapedEmail}')">${displayName}${tierBadgeHtml}${avgScoreDisplay}</span>${openedBadgeHtml}
-                        <button onclick="startImpersonating('${escapedEmail}', '${student.name.replace(/'/g, "\\'")}')" title="Impersonate ${student.name}" class="hidden group-hover:inline-block ml-2 text-yellow-400 hover:text-yellow-300 text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-800 border border-yellow-500/30 hover:border-yellow-400 transition-all shrink-0">🎭 Impersonate</button>
+                        <button onclick="startImpersonating('${escapedEmail}', '${student.name.replace(/'/g, "\\'")}')" title="Impersonate ${student.name}" class="absolute right-1 top-1/2 -translate-y-1/2 z-30 opacity-0 pointer-events-none group-hover:opacity-100 group-hover:pointer-events-auto ml-2 text-yellow-400 hover:text-yellow-300 text-[10px] font-bold px-1.5 py-0.5 rounded bg-gray-800 border border-yellow-500/30 hover:border-yellow-400 transition-all shrink-0">🎭 Impersonate</button>
                     </div>
                 </td>
                 <td class="px-2 py-4 whitespace-nowrap text-center sticky-col-2"><input type="checkbox" onchange="toggleSubmissionStatus('${escapedEmail}', this.checked)" ${student.isSubmitted ? 'checked' : ''} class="h-4 w-4 rounded border-gray-600 bg-gray-700 text-blue-600 focus:ring-blue-500"></td>
@@ -1493,7 +1504,7 @@
 
                             tableHtml += `<td class="px-2 py-4 whitespace-nowrap text-sm font-semibold cursor-pointer ${borderClass}" onclick="${clickFn}">
                             <div class="w-full bg-gray-600 rounded-full h-6 relative">
-                                <div class="${color} ${textColor} h-6 rounded-full text-center text-xs flex items-center justify-center font-bold" style="width: ${score}%">${scoreDisplay}${attemptDisplay}${lockIcon}${integrityFlag}</div>
+                                <div class="${color} ${textColor} h-6 rounded-full text-center text-xs flex items-center justify-center font-bold" style="width: ${score}%${showScores ? '; min-width: 2.25rem' : ''}">${scoreDisplay}${attemptDisplay}${lockIcon}${integrityFlag}</div>
                             </div></td>`;
                         } else {
                             tableHtml += `<td class="px-2 py-4 ${borderClass}"><div class="bg-gray-700 h-6 rounded-full flex items-center justify-center text-gray-500 text-xs">-</div></td>`;

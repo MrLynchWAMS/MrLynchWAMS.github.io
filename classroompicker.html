@@ -3709,7 +3709,7 @@
                     const parts = [];
                     if (unanswered.length) parts.push(`${unanswered.length} unanswered`);
                     if (unsaved.length) parts.push(`${unsaved.length} unsaved`);
-                    const nums = [...new Set([...unanswered, ...unsaved])].map(blankDisplayNumber).sort((a, b) => a - b).map(n => `Q${n}`).join(', ');
+                    const nums = [...new Set([...unanswered, ...unsaved])].map(n => blankDisplayNumber(n - 1)).sort((a, b) => a - b).map(n => `Q${n}`).join(', ');
                     confirmMessage = `You have ${parts.join(' and ')} question(s): ${nums}. Submit anyway? This action cannot be undone.`;
                 }
             }
