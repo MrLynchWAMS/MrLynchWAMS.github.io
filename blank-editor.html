@@ -170,10 +170,10 @@
 
             <!-- Post-Submission Policy -->
             <details class="editor-collapse bg-gray-800 rounded-lg mb-6">
-                <summary class="p-6 cursor-pointer select-none flex justify-between items-center list-none"><span class="text-2xl font-bold text-yellow-400">Post-Submission Policy</span><span class="chevron text-2xl transition-transform">▶</span></summary>
+                <summary class="p-6 cursor-pointer select-none flex justify-between items-center list-none"><span id="postSubmissionRuleLabel" class="text-2xl font-bold text-yellow-400">Post-Submission Policy</span><span class="chevron text-2xl transition-transform">▶</span></summary>
                 <div class="px-6 pb-6">
                 <p class="text-gray-400 mb-4">Choose what happens after a student officially submits this assignment.</p>
-                <select id="postSubmissionRule"
+                <select id="postSubmissionRule" aria-labelledby="postSubmissionRuleLabel"
                     class="w-full md:w-1/2 p-2 bg-gray-700 rounded border border-gray-600 focus:border-yellow-400 focus:outline-none">
                     <option value="open">Remain Open (Students can review and resubmit)</option>
                     <option value="lock">Lock (Students can review but not edit)</option>
@@ -200,10 +200,10 @@
                 </div>
             </div>
             <details class="editor-collapse bg-gray-800 rounded-lg mb-8">
-                <summary class="p-6 cursor-pointer select-none flex justify-between items-center list-none"><span class="text-2xl font-bold text-yellow-400">Scoring Mode</span><span class="chevron text-2xl transition-transform">▶</span></summary>
+                <summary class="p-6 cursor-pointer select-none flex justify-between items-center list-none"><span id="scoringModeLabel" class="text-2xl font-bold text-yellow-400">Scoring Mode</span><span class="chevron text-2xl transition-transform">▶</span></summary>
                 <div class="px-6 pb-6">
                 <p class="text-gray-400 mb-4">Choose when students see their score and correctness feedback.</p>
-                <select id="scoringMode"
+                <select id="scoringMode" aria-labelledby="scoringModeLabel"
                     class="w-full md:w-1/2 p-2 bg-gray-700 rounded border border-gray-600 focus:border-yellow-400 focus:outline-none">
                     <option value="instant">Instant (Show score immediately after each answer)</option>
                     <option value="afterSubmission">After Submission (Hide score until student submits)</option>
