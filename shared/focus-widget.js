@@ -14,6 +14,7 @@ const FocusWidget = (() => {
   const id = key => `fw-${key}`;
   let container = null;
   let currentPreset = P.DEFAULTS.preset;
+  let embedded = false;
 
   function eventSelect(key, label, hint) {
     return `
@@ -39,6 +40,12 @@ const FocusWidget = (() => {
   }
 
   function buildHTML() {
+    // Embedded: the host supplies the card, title and summary; only the controls are rendered.
+    const head = embedded ? '' : `
+      <div class="flex items-center gap-3 mb-2">
+        <span class="text-2xl">🔒</span>
+        <h2 class="text-2xl font-bold text-yellow-400">Focus Mode</h2>
+      </div>`;
     const presetCards = Object.entries(P.PRESETS).map(([key, preset]) => `
       <label class="fw-preset-card cursor-pointer bg-gray-900/60 border border-gray-600 rounded-lg p-3 hover:border-yellow-400 transition-colors" data-preset="${key}">
         <input type="radio" name="fw-preset" value="${key}" class="sr-only">
@@ -47,12 +54,9 @@ const FocusWidget = (() => {
       </label>`).join('');
 
     return `
-    <div class="bg-gray-800 p-6 rounded-lg mb-8 border border-red-900/30">
-      <div class="flex items-center gap-3 mb-2">
-        <span class="text-2xl">🔒</span>
-        <h2 class="text-2xl font-bold text-yellow-400">Focus Mode</h2>
-      </div>
-      <p class="text-gray-400 mb-4">Monitors students for leaving the assignment (tab switches, side panels, other windows)
+    <div class="${embedded ? 'px-4 pb-4 pt-1' : 'bg-gray-800 p-6 rounded-lg mb-8 border border-red-900/30'}">
+      ${head}
+      <p class="text-gray-400 ${embedded ? 'text-sm' : ''} mb-4">Monitors students for leaving the assignment (tab switches, side panels, other windows)
         and optionally blocks right-click and shortcuts. Every event is recorded with how long the student was away,
         and <em>you</em> decide what counts and what it costs.</p>
 
@@ -166,7 +170,8 @@ const FocusWidget = (() => {
     container.querySelector('#fw-summary').innerHTML = P.describe(readSettings()).map(line => `<li>${line}</li>`).join('');
   }
 
-  function render(containerId = 'focus-widget-container') {
+  function render(containerId = 'focus-widget-container', options = {}) {
+    embedded = !!options.embedded;
     container = document.getElementById(containerId);
     container.innerHTML = buildHTML();
     enabledBox().addEventListener('change', refresh);
@@ -199,5 +204,16 @@ const FocusWidget = (() => {
     };
   }
 
-  return { render, populate, read };
+  // Short status for host UIs that show a collapsed summary.
+  function summary() {
+    if (!container || !enabledBox()) return [];
+    if (!enabledBox().checked) return [{ text: 'Off', tone: 'off' }];
+    const preset = P.PRESETS[currentPreset];
+    const settings = readSettings();
+    const chips = [{ text: 'On', tone: 'on' }, { text: preset ? preset.label : 'Custom', tone: 'info' }];
+    if (settings.lockAfterStrikes > 0) chips.push({ text: `Locks after ${settings.lockAfterStrikes}`, tone: 'warn' });
+    return chips;
+  }
+
+  return { render, populate, read, summary };
 })();
