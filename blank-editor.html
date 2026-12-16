@@ -33,6 +33,24 @@
             overflow: hidden;
             transition: max-height 0.3s ease-out;
         }
+        .sp-bar { display: flex; align-items: center; justify-content: space-between; margin: 0 0 .5rem; }
+        .sp-heading { font-size: 1rem; font-weight: 700; color: #facc15; }
+        .sp-link { font-size: .75rem; color: #9ca3af; text-decoration: underline; }
+        .sp-link:hover { color: #fff; }
+        .sp-grid { display: grid; grid-template-columns: 1fr; gap: .5rem; align-items: start; margin-bottom: 1.5rem; }
+        @media (min-width: 768px) { .sp-grid { grid-template-columns: 1fr 1fr; } .sp-tile.sp-open { grid-column: 1 / -1; } }
+        .sp-tile { background: #1f2937; border: 1px solid #374151; border-radius: .5rem; }
+        .sp-tile.sp-open { border-color: #ca8a04; }
+        .sp-title-row { margin: 0; }
+        .sp-head { width: 100%; display: grid; grid-template-columns: auto 1fr auto; column-gap: .5rem; row-gap: .25rem; align-items: center; text-align: left; padding: .625rem .875rem; border-radius: .5rem; }
+        .sp-head:hover { background: rgba(55, 65, 81, .5); }
+        .sp-head:focus-visible { outline: 2px solid #facc15; outline-offset: -2px; }
+        .sp-title { font-weight: 700; color: #facc15; font-size: .95rem; }
+        .sp-chev { color: #9ca3af; font-size: .75rem; transition: transform .15s; }
+        .sp-tile.sp-open .sp-chev { transform: rotate(90deg); }
+        .sp-chips { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: .25rem; min-height: 1.1rem; }
+        .sp-chip { font-size: .7rem; line-height: 1rem; padding: 0 .5rem; border-radius: 9999px; }
+        .sp-body { border-top: 1px solid #374151; }
         details.editor-collapse > summary::-webkit-details-marker { display: none; }
         details.editor-collapse[open] > summary .chevron { transform: rotate(90deg); }
         .sticky-header {
@@ -158,63 +176,60 @@
         </div>
 
         <div class="max-w-5xl mx-auto px-4 py-6">
-            <div class="bg-gray-800 p-4 rounded-lg mb-6">
-                <h2 class="text-lg font-semibold mb-2">Student Link</h2>
-                <div class="flex gap-2">
-                    <input id="shareLink" type="text" readonly
-                        class="w-full p-2 bg-gray-700 border border-gray-600 rounded text-sm">
-                    <button onclick="copyShareLink()"
-                        class="bg-gray-600 hover:bg-gray-500 text-white font-bold py-2 px-3 rounded-lg text-sm">Copy</button>
-                </div>
+            <div class="flex items-center gap-2 mb-4 bg-gray-800 rounded-lg px-4 py-2">
+                <label for="shareLink" class="text-sm font-semibold text-gray-300 whitespace-nowrap">Student Link</label>
+                <input id="shareLink" type="text" readonly
+                    class="w-full p-1.5 bg-gray-700 border border-gray-600 rounded text-sm">
+                <button onclick="copyShareLink()"
+                    class="bg-gray-600 hover:bg-gray-500 text-white font-bold py-1.5 px-3 rounded-lg text-sm">Copy</button>
             </div>
 
-            <!-- Post-Submission Policy -->
-            <details class="editor-collapse bg-gray-800 rounded-lg mb-6">
-                <summary class="p-6 cursor-pointer select-none flex justify-between items-center list-none"><span id="postSubmissionRuleLabel" class="text-2xl font-bold text-yellow-400">Post-Submission Policy</span><span class="chevron text-2xl transition-transform">▶</span></summary>
-                <div class="px-6 pb-6">
-                <p class="text-gray-400 mb-4">Choose what happens after a student officially submits this assignment.</p>
-                <select id="postSubmissionRule" aria-labelledby="postSubmissionRuleLabel"
-                    class="w-full md:w-1/2 p-2 bg-gray-700 rounded border border-gray-600 focus:border-yellow-400 focus:outline-none">
-                    <option value="open">Remain Open (Students can review and resubmit)</option>
-                    <option value="lock">Lock (Students can review but not edit)</option>
-                    <option value="hide">Lock &amp; Hide (Students cannot see answers or scores)</option>
-                </select>
-                <div class="mt-4 flex items-start gap-3">
-                    <input type="checkbox" id="hideScoresAfterSubmission" aria-describedby="hideScoresAfterSubmissionHelp"
-                        class="mt-1 h-4 w-4 accent-yellow-400">
-                    <div>
-                        <label for="hideScoresAfterSubmission" class="font-semibold text-white">Hide scores even after submission</label>
-                        <p id="hideScoresAfterSubmissionHelp" class="text-gray-400 text-sm">Students can see which questions they've answered, but not whether they were marked correct, on the assignment or the summary. Turn this off later (e.g., after the test) so students can reopen the assignment and see their results.</p>
-                    </div>
-                </div>
-                </div>
-            </details>
-            <div class="bg-gray-800 p-6 rounded-lg mb-8">
-                <div class="flex items-start gap-3">
-                    <input type="checkbox" id="randomizeQuestions" aria-describedby="randomizeQuestionsHelp"
-                        class="mt-1 h-4 w-4 accent-yellow-400">
-                    <div>
-                        <label for="randomizeQuestions" class="font-semibold text-white text-xl">Randomize question order for students</label>
-                        <p id="randomizeQuestionsHelp" class="text-gray-400 text-sm">Each student sees the questions in their own (stable) order. Only questions move; text, images and videos stay where you placed them, and questions shuffle within their own section (and within a Passage + Questions group). Your dashboard and deadlines keep the original order. Teacher previews are not shuffled.</p>
+            <div id="settings-grid"></div>
+
+            <!-- Settings panels (moved into #settings-grid by SettingsPanel.mount) -->
+            <div id="settings-sources" class="hidden">
+            <div id="basics-section">
+                <div id="basics-content" class="px-4 pb-4 pt-1">
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                        <div>
+                            <label for="postSubmissionRule" class="block text-sm font-semibold text-white mb-1">After a student submits</label>
+                            <select id="postSubmissionRule"
+                                class="w-full p-2 bg-gray-700 rounded border border-gray-600 text-sm focus:border-yellow-400 focus:outline-none">
+                                <option value="open">Remain Open (Students can review and resubmit)</option>
+                                <option value="lock">Lock (Students can review but not edit)</option>
+                                <option value="hide">Lock &amp; Hide (Students cannot see answers or scores)</option>
+                            </select>
+                            <div class="mt-3 flex items-start gap-3">
+                                <input type="checkbox" id="hideScoresAfterSubmission" aria-describedby="hideScoresAfterSubmissionHelp"
+                                    class="mt-1 h-4 w-4 accent-yellow-400">
+                                <div>
+                                    <label for="hideScoresAfterSubmission" class="font-semibold text-white text-sm">Hide scores even after submission</label>
+                                    <p id="hideScoresAfterSubmissionHelp" class="text-gray-400 text-xs">Students can see which questions they've answered, but not whether they were marked correct, on the assignment or the summary. Turn this off later (e.g., after the test) so students can reopen the assignment and see their results.</p>
+                                </div>
+                            </div>
+                        </div>
+                        <div>
+                            <label for="scoringMode" class="block text-sm font-semibold text-white mb-1">When students see their score</label>
+                            <select id="scoringMode"
+                                class="w-full p-2 bg-gray-700 rounded border border-gray-600 text-sm focus:border-yellow-400 focus:outline-none">
+                                <option value="instant">Instant (Show score immediately after each answer)</option>
+                                <option value="afterSubmission">After Submission (Hide score until student submits)</option>
+                            </select>
+                            <div class="mt-3 flex items-start gap-3">
+                                <input type="checkbox" id="randomizeQuestions" aria-describedby="randomizeQuestionsHelp"
+                                    class="mt-1 h-4 w-4 accent-yellow-400">
+                                <div>
+                                    <label for="randomizeQuestions" class="font-semibold text-white text-sm">Randomize question order for students</label>
+                                    <p id="randomizeQuestionsHelp" class="text-gray-400 text-xs">Each student sees the questions in their own (stable) order. Only questions move; text, images and videos stay where you placed them, and questions shuffle within their own section (and within a Passage + Questions group). Your dashboard and deadlines keep the original order. Teacher previews are not shuffled.</p>
+                                </div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             </div>
-            <details class="editor-collapse bg-gray-800 rounded-lg mb-8">
-                <summary class="p-6 cursor-pointer select-none flex justify-between items-center list-none"><span id="scoringModeLabel" class="text-2xl font-bold text-yellow-400">Scoring Mode</span><span class="chevron text-2xl transition-transform">▶</span></summary>
-                <div class="px-6 pb-6">
-                <p class="text-gray-400 mb-4">Choose when students see their score and correctness feedback.</p>
-                <select id="scoringMode" aria-labelledby="scoringModeLabel"
-                    class="w-full md:w-1/2 p-2 bg-gray-700 rounded border border-gray-600 focus:border-yellow-400 focus:outline-none">
-                    <option value="instant">Instant (Show score immediately after each answer)</option>
-                    <option value="afterSubmission">After Submission (Hide score until student submits)</option>
-                </select>
-                </div>
-            </details>
 
             <!-- Attempt Tracking -->
-            <details class="editor-collapse bg-gray-800 rounded-lg mb-6 border border-orange-900/30">
-                <summary class="p-6 cursor-pointer select-none flex justify-between items-center list-none"><span class="text-2xl font-bold text-yellow-400">🔁 Attempt Tracking</span><span class="chevron text-2xl transition-transform">▶</span></summary>
-                <div class="px-6 pb-6">
+            <div id="attempts-section"><div id="attempts-content" class="px-6 pb-6">
                 <p class="text-gray-400 mb-4">Control how many times students can check their answers per question before the question locks.</p>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div>
@@ -282,7 +297,7 @@
                     </table>
                 </div>
                 </div>
-            </details>
+            </div>
 
             <!-- Copy / Paste Detection -->
             <div id="integrity-section" class="bg-gray-800 rounded-lg mb-6 overflow-hidden border border-red-900/30">
@@ -566,6 +581,8 @@
                 </div>
             </div>
 
+            </div>
+
             <div id="structured-mode">
                 <div id="blocks-container" class="space-y-4"></div>
                 <p id="no-blocks-msg" class="text-gray-500 italic text-center py-8">No blocks yet. Use the buttons below to add content.</p>
@@ -821,6 +838,7 @@ Reading level: [GRADE LEVEL]</p>
     <script src="./shared/question-weights.js"></script>
     <script src="./shared/focus-policy.js"></script>
     <script src="./shared/focus-widget.js"></script>
+    <script src="./shared/settings-panel.js"></script>
     <script src="./shared/blank-canvas-parser.js"></script>
     <script>
         const TEACHER_EMAILS = ["klynch@mtps.us", "mstuart@mtps.us", "cfiori@mtps.us", "mlock@mtps.us", "cheine@mtps.us", "kgray@mtps.us"];
@@ -1031,7 +1049,7 @@ Reading level: [GRADE LEVEL]</p>
                 renderDeadlineUI();
 
                 // Focus Mode
-                FocusWidget.render();
+                FocusWidget.render('focus-widget-container', { embedded: true });
                 FocusWidget.populate(assignmentData);
 
                 // Aura Rewards
@@ -1106,6 +1124,8 @@ Reading level: [GRADE LEVEL]</p>
                 document.getElementById('modIgnoreDeduction').checked = mods.ignoreDeduction || false;
                 document.getElementById('modFuzzyMatch').checked = mods.fuzzy || false;
                 toggleModificationsEnabled();
+
+                initSettingsPanels();
 
                 const lastMode = assignmentData.lastEditorMode || 'structured';
                 currentMode = lastMode;
@@ -2368,17 +2388,60 @@ Reading level: [GRADE LEVEL]</p>
         // Stub retained so any lingering references (e.g. canvas-parser callbacks) don't throw.
         function updateCheckerSection() { }
 
-        function toggleIntegritySection() {
-            const content = document.getElementById('integrity-content');
-            const chevron = document.getElementById('integrity-chevron');
-            if (content.style.maxHeight && content.style.maxHeight !== '0px') {
-                content.style.maxHeight = '0';
-                chevron.style.transform = 'rotate(0deg)';
-            } else {
-                content.style.maxHeight = '2000px';
-                chevron.style.transform = 'rotate(90deg)';
-            }
+        function initSettingsPanels() {
+            const val = id => document.getElementById(id);
+            const sel = id => { const e = val(id); return e && e.selectedIndex >= 0 ? e.options[e.selectedIndex].text.split(' (')[0] : ''; };
+            const onOff = (on, text) => ({ text, tone: on ? 'on' : 'off' });
+            SettingsPanel.mount({
+                grid: 'settings-grid',
+                storageKey: 'blankEditorSettingsOpen',
+                panels: [
+                    { key: 'basics', icon: '📤', title: 'Submission & Scoring', body: 'basics-content', summary: () => [
+                        { text: sel('postSubmissionRule'), tone: 'info' },
+                        { text: `Scores: ${sel('scoringMode')}`, tone: 'info' },
+                        ...(val('hideScoresAfterSubmission').checked ? [{ text: 'Scores stay hidden', tone: 'warn' }] : []),
+                        onOff(val('randomizeQuestions').checked, val('randomizeQuestions').checked ? 'Randomized order' : 'Fixed order')
+                    ] },
+                    { key: 'attempts', icon: '🔁', title: 'Attempt Tracking', body: 'attempts-content', summary: () => {
+                        const max = Number(val('maxAttempts').value) || 0;
+                        const pen = Number(val('attemptPenalty').value) || 0;
+                        return [
+                            { text: max ? `${max} attempts max` : 'Unlimited attempts', tone: max ? 'info' : 'off' },
+                            ...(pen ? [{ text: `−${pen} per extra`, tone: 'warn' }] : []),
+                            ...(max && val('lockOnMaxAttempts').checked ? [{ text: 'Locks at max', tone: 'warn' }] : []),
+                            ...(val('retainHighestScore').checked ? [{ text: 'Keeps best score', tone: 'info' }] : [])
+                        ];
+                    } },
+                    { key: 'deadlines', icon: '⏰', title: 'Start Times & Deadlines', body: 'deadline-content', summary: () => {
+                        if (val('perClassDeadlines').checked) return [{ text: 'Per-class deadlines', tone: 'info' }];
+                        const d = val('globalDueDate').value;
+                        return d ? [{ text: `Due ${d}${val('globalDueTime').value ? ' ' + val('globalDueTime').value : ''}`, tone: 'info' }] : [{ text: 'No global due date', tone: 'off' }];
+                    } },
+                    { key: 'focus', icon: '🔒', title: 'Focus Mode', body: 'focus-widget-container', summary: () => FocusWidget.summary() },
+                    { key: 'integrity', icon: '📋', title: 'Copy / Paste Detection', body: 'integrity-content', summary: () => {
+                        if (!val('integrityEnabled').checked) return [{ text: 'Off', tone: 'off' }];
+                        return [{ text: 'On', tone: 'on' }, { text: `${val('integrityOverlap').value || 0}% overlap`, tone: 'info' }, { text: sel('integrityAction'), tone: 'info' }];
+                    } },
+                    { key: 'mods', icon: '🧩', title: 'Special Ed. Modifications', body: 'modifications-content', onOpen: () => {
+                        const list = val('modStudentList');
+                        if (list && list.children.length <= 1 && list.innerText.includes('Loading')) loadModificationsStudentList();
+                    }, summary: () => [onOff(val('modificationsEnabled').checked, val('modificationsEnabled').checked ? 'On' : 'Off')] },
+                    { key: 'aura', icon: '✧', title: 'Aura Rewards', body: 'aura-content', summary: () => {
+                        const n = auraRules.length;
+                        return n ? [{ text: `${n} reward rule${n !== 1 ? 's' : ''}`, tone: 'on' }, ...(val('auraOnTime').checked ? [{ text: 'Must be on time', tone: 'warn' }] : [])] : [{ text: 'No rules', tone: 'off' }];
+                    } },
+                    { key: 'tools', icon: '🧰', title: 'Tools & Features', body: 'tools-content', summary: () => {
+                        const chips = [];
+                        if (val('calculatorEnabled').checked) chips.push({ text: 'Calculator', tone: 'on' });
+                        const wb = val('wordBankMode').value;
+                        if (wb && wb !== 'none') chips.push({ text: `Word bank: ${wb === 'question' ? 'per question' : 'global'}`, tone: 'on' });
+                        return chips.length ? chips : [{ text: 'None enabled', tone: 'off' }];
+                    } }
+                ]
+            });
         }
+
+        function toggleIntegritySection() { SettingsPanel.toggle('integrity'); }
 
         function toggleIntegrityCapField() {
             document.getElementById('integrityCapWrap').classList.toggle('hidden', document.getElementById('integrityAction').value !== 'cap');
@@ -2738,30 +2801,9 @@ Reading level: [GRADE LEVEL]</p>
             });
         }
 
-        function toggleAuraSection(forceOpen = false) {
-            const content = document.getElementById('aura-content');
-            const chevron = document.getElementById('aura-chevron');
-            const isOpen = content.style.maxHeight && content.style.maxHeight !== '0px';
-            if (isOpen && !forceOpen) {
-                content.style.maxHeight = '0';
-                chevron.style.transform = 'rotate(0deg)';
-            } else {
-                content.style.maxHeight = '2000px';
-                chevron.style.transform = 'rotate(90deg)';
-            }
-        }
+        function toggleAuraSection(forceOpen = false) { forceOpen ? SettingsPanel.open('aura') : SettingsPanel.toggle('aura'); }
 
-        function toggleToolsSection() {
-            const content = document.getElementById('tools-content');
-            const chevron = document.getElementById('tools-chevron');
-            if (content.style.maxHeight && content.style.maxHeight !== '0px') {
-                content.style.maxHeight = '0';
-                chevron.style.transform = 'rotate(0deg)';
-            } else {
-                content.style.maxHeight = '2000px';
-                chevron.style.transform = 'rotate(90deg)';
-            }
-        }
+        function toggleToolsSection() { SettingsPanel.toggle('tools'); }
 
         function toggleWordBankSettings() {
             const mode = document.getElementById('wordBankMode').value;
@@ -2784,26 +2826,12 @@ Reading level: [GRADE LEVEL]</p>
             });
         }
 
-        function toggleDeadlineSection() {
-            const content = document.getElementById('deadline-content');
-            const chevron = document.getElementById('deadline-chevron');
-            if (content.style.maxHeight && content.style.maxHeight !== '0px') {
-                content.style.maxHeight = '0';
-                chevron.style.transform = 'rotate(0deg)';
-            } else {
-                content.style.maxHeight = content.scrollHeight + 'px';
-                chevron.style.transform = 'rotate(90deg)';
-            }
-        }
+        function toggleDeadlineSection() { SettingsPanel.toggle('deadlines'); }
 
         function togglePerClassDeadlines() {
             const isChecked = document.getElementById('perClassDeadlines').checked;
             document.getElementById('per-class-config').classList.toggle('hidden', !isChecked);
             document.getElementById('global-deadline-config').classList.toggle('hidden', isChecked);
-            const content = document.getElementById('deadline-content');
-            if (content.style.maxHeight && content.style.maxHeight !== '0px') {
-                content.style.maxHeight = '2000px';
-            }
         }
 
         function renderDeadlineUI() {
@@ -2934,30 +2962,13 @@ Reading level: [GRADE LEVEL]</p>
             }
         }
 
-        function toggleModificationsSection(forceOpen = false) {
-            const content = document.getElementById('modifications-content');
-            const chevron = document.getElementById('modifications-chevron');
-            const isOpen = content.style.maxHeight && content.style.maxHeight !== '0px';
-            if (isOpen && !forceOpen) {
-                content.style.maxHeight = '0';
-                chevron.style.transform = 'rotate(0deg)';
-            } else {
-                content.style.maxHeight = '2000px';
-                chevron.style.transform = 'rotate(90deg)';
-                const list = document.getElementById('modStudentList');
-                if (list.children.length <= 1 && list.innerText.includes('Loading')) {
-                    loadModificationsStudentList();
-                }
-            }
-        }
+        function toggleModificationsSection(forceOpen = false) { forceOpen ? SettingsPanel.open('mods') : SettingsPanel.toggle('mods'); }
 
         function toggleModificationsEnabled() {
             const enabled = document.getElementById('modificationsEnabled').checked;
             const settings = document.getElementById('modificationsSettings');
             if (enabled) {
                 settings.classList.remove('hidden');
-                const content = document.getElementById('modifications-content');
-                content.style.maxHeight = '2000px';
                 loadModificationsStudentList();
             } else {
                 settings.classList.add('hidden');
