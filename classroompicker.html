@@ -4540,7 +4540,7 @@
                         });
                         inputHTML += `</div><span id="blank-q-input-${block.id}" tabindex="-1"></span>`;
                     } else if (block.questionType === 'number') {
-                        inputHTML = `<input type="number" id="blank-q-input-${block.id}" value="${renderer.escapeHtml(String(savedAnswer))}"
+                        inputHTML = `<input type="text" inputmode="decimal" autocomplete="off" id="blank-q-input-${block.id}" value="${renderer.escapeHtml(String(savedAnswer))}"
                             placeholder="Enter a number..."
                             ${inputDisabled ? 'disabled' : ''}
                             class="w-full mt-2 p-3 bg-gray-700 rounded border border-gray-600 focus:outline-none focus:ring-2 focus:ring-yellow-500">`;
@@ -4791,6 +4791,12 @@
                     return;
                 }
                 studentAnswer = inputEl.value.trim();
+                if (block.questionType === 'number') {
+                    if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(studentAnswer) || !Number.isFinite(Number(studentAnswer))) {
+                        showToast("Please enter a valid number (digits and a decimal point only).", { color: 'red' });
+                        return;
+                    }
+                }
             }
 
             // Copy/paste detection (default action is flag-only: no effect on scoring)
