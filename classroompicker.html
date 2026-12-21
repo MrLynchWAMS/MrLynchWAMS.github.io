@@ -4791,6 +4791,12 @@
                     return;
                 }
                 studentAnswer = inputEl.value.trim();
+                if (block.questionType === 'number') {
+                    if (!/^[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?$/i.test(studentAnswer) || !Number.isFinite(Number(studentAnswer))) {
+                        showToast("Please enter a valid number (digits and a decimal point only).", { color: 'red' });
+                        return;
+                    }
+                }
             }
 
             // Copy/paste detection (default action is flag-only: no effect on scoring)
