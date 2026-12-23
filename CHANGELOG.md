@@ -1,3 +1,5 @@
+// Firestore rules: added a `krillionRooms` block for the Krillion live classroom game (served at /krillion/). No IterātED pages or existing rules changed.
+
 // Blank assignments: Quick Inline Checker and Canvas conditions now support parentheses and nesting, e.g. `contains "a" OR (contains "b" AND contains "c")` (AND binds tighter than OR; `not_contains "a", "b"` excludes several words). The inline checker gained a Quick Test box, a generated-code view and "Convert to grader code". An active inline checker is now clearly flagged as taking precedence over the grader, and the dashboard regrade follows the same precedence as the student view.
 
 // Focus Mode redesign: configurable per-assignment focusSettings (presets, right-click/drag/shortcut modes, brief-absence forgiveness, free strikes, point deduction, Aura penalty, optional lock), teacher excuse/restore on the dashboard, adjustFocusAura callable, and tightened focusViolations rules. Legacy assignments keep their old behavior.
