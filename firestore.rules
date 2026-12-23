@@ -204,5 +204,20 @@ service cloud.firestore {
       allow read: if request.auth != null;
       allow write: if isTeacher() && request.auth.token.email.lower() == teacherEmail.lower();
     }
+
+    // Krillion live classroom game (custom.scienceclass.rocks/krillion/). Not used by IterātED pages.
+    match /krillionRooms/{roomCode} {
+      // Students can open a room by its code but cannot list rooms.
+      allow get: if request.auth != null;
+      allow read, write: if isTeacher();
+
+      match /players/{playerId} {
+        allow read, write: if isTeacher();
+        allow get: if request.auth != null && request.auth.uid == playerId;
+        allow create, update: if request.auth != null && request.auth.uid == playerId
+          && request.resource.data.keys().hasOnly(
+               ['name', 'sessionNonce', 'score', 'depth', 'lastTier', 'lastRound', 'log', 'updatedAt']);
+      }
+    }
   }
 }
